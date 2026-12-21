@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="55%" stop-color="#613583"/>
+      <stop offset="100%" stop-color="#2ec27e"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.10"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="27.25" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+  <!-- Floating popup bar -->
+  <g filter="url(#shadow)">
+    <rect x="20" y="34" width="88" height="50" rx="14" fill="#1e1e24" fill-opacity="0.88"/>
+    <rect x="20.75" y="34.75" width="86.5" height="48.5" rx="13.25" fill="none" stroke="url(#pill)" stroke-width="1.5"/>
+  </g>
+  <!-- Chips -->
+  <rect x="27" y="41" width="23" height="36" rx="8" fill="#3584e4"/>
+  <text x="38.5" y="61" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="22" font-weight="700" fill="#ffffff">ä</text>
+  <text x="38.5" y="72.5" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="8.5" font-weight="600" fill="#ffffff" fill-opacity="0.88">1</text>
+
+  <text x="64" y="61" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="22" font-weight="600" fill="#ffffff" fill-opacity="0.92">é</text>
+  <text x="64" y="72.5" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="8.5" fill="#ffffff" fill-opacity="0.58">2</text>
+
+  <text x="89.5" y="61" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="22" font-weight="600" fill="#ffffff" fill-opacity="0.92">ß</text>
+  <text x="89.5" y="72.5" text-anchor="middle" font-family="Cantarell, Inter, sans-serif" font-size="8.5" fill="#ffffff" fill-opacity="0.58">3</text>
+
+  <!-- Plus badge -->
+  <circle cx="96" cy="96" r="16" fill="#ffffff" filter="url(#shadow)"/>
+  <path d="M96 88v16M88 96h16" stroke="#3584e4" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Subtle caret hint -->
+  <rect x="34" y="96" width="28" height="4" rx="2" fill="#ffffff" fill-opacity="0.45"/>
+</svg>

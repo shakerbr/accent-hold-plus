@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.accent-hold-plus"
+          path="/org/gnome/shell/extensions/accent-hold-plus/">
+
+    <!-- Activation & Input -->
+    <key name="accent-hold-plus-shortcut" type="as">
+      <default>['&lt;Super&gt;e']</default>
+      <summary>Picker shortcut</summary>
+      <description>Global key combination that opens the modal accent picker (works in Wayland and XWayland/Qt 5 apps).</description>
+    </key>
+    <key name="enabled" type="b">
+      <default>true</default>
+      <summary>Shortcut enabled</summary>
+      <description>Enable or disable the global picker shortcut.</description>
+    </key>
+    <key name="press-and-hold" type="b">
+      <default>true</default>
+      <summary>Key activation enabled</summary>
+      <description>Enable in-place typing activation (Hold key, Key + Space, or Key + Arrows) in Wayland IM-aware apps.</description>
+    </key>
+    <key name="paused" type="b">
+      <default>false</default>
+      <summary>Temporarily paused</summary>
+      <description>Pauses both press-and-hold and shortcut without altering their own switches. Reset when top-bar icon is hidden.</description>
+    </key>
+    <key name="activation-mode" type="s">
+      <choices>
+        <choice value="hold"/>
+        <choice value="space"/>
+        <choice value="arrows"/>
+        <choice value="space-or-arrows"/>
+        <choice value="hold-or-space"/>
+      </choices>
+      <default>'hold'</default>
+      <summary>How the popup opens</summary>
+      <description>hold: holding a key opens popup (Accent Hold). space: hold key + Space (PowerToys). arrows: hold key + Left/Right (PowerToys). space-or-arrows: hold key + Space or Left/Right. hold-or-space: either Hold duration or Key + Space.</description>
+    </key>
+    <key name="hold-ms" type="i">
+      <default>320</default>
+      <range min="150" max="1500"/>
+      <summary>Hold duration (ms)</summary>
+      <description>How long in milliseconds a key must be held before the variant popup opens (used in hold and hold-or-space modes).</description>
+    </key>
+    <key name="space-min-hold-ms" type="i">
+      <default>90</default>
+      <range min="0" max="300"/>
+      <summary>Trigger rollover guard (ms)</summary>
+      <description>Minimum hold (ms) before Space or Arrow triggers the popup in PowerToys-style modes, preventing fast-typing misfires.</description>
+    </key>
+    <key name="space-when-open" type="s">
+      <choices>
+        <choice value="dismiss"/>
+        <choice value="cycle"/>
+        <choice value="confirm"/>
+      </choices>
+      <default>'dismiss'</default>
+      <summary>Space key when popup is open</summary>
+      <description>dismiss: close popup and type a normal space. cycle: move to the next variant. confirm: insert the highlighted variant.</description>
+    </key>
+    <key name="pick-mode" type="s">
+      <choices>
+        <choice value="stay"/>
+        <choice value="release"/>
+        <choice value="same-key"/>
+      </choices>
+      <default>'stay'</default>
+      <summary>Pick mode</summary>
+      <description>stay: popup stays open after releasing the key; number/Enter/click picks. release: releasing the key picks the highlighted variant. same-key: tapping the same key cycles variants; Enter picks.</description>
+    </key>
+    <key name="shift-case-toggle" type="b">
+      <default>true</default>
+      <summary>Tap Shift to toggle case</summary>
+      <description>While the popup is open, tapping Shift switches between lowercase and uppercase variants when available.</description>
+    </key>
+    <key name="use-number-keys" type="b">
+      <default>true</default>
+      <summary>Select with number keys</summary>
+      <description>Allow pressing digit keys 1–9 to pick the corresponding variant on the current page.</description>
+    </key>
+    <key name="wrap-navigation" type="b">
+      <default>true</default>
+      <summary>Wrap navigation at ends</summary>
+      <description>Moving past the last variant wraps to the first (and vice versa) instead of stopping.</description>
+    </key>
+    <key name="delay-ms" type="i">
+      <default>0</default>
+      <range min="0" max="1000"/>
+      <summary>Shortcut display delay (ms)</summary>
+      <description>Optional delay before the shortcut picker appears.</description>
+    </key>
+    <key name="popup-timeout-ms" type="i">
+      <default>8000</default>
+      <range min="1000" max="30000"/>
+      <summary>Auto-close timeout (ms)</summary>
+      <description>Failsafe delay after which an idle popup closes automatically.</description>
+    </key>
+    <key name="terminal-commit-delay-ms" type="i">
+      <default>70</default>
+      <range min="20" max="250"/>
+      <summary>Fallback commit delay (ms)</summary>
+      <description>Delay after synthetic BackSpace before committing replacement text in apps without surrounding text (e.g. terminals).</description>
+    </key>
+
+    <!-- Characters & Sets -->
+    <key name="enabled-sets" type="as">
+      <default>['German', 'French', 'Spanish', 'Turkish', 'Kurdish', 'Arabic', 'ArabicKurdish', 'Currency', 'Special', 'Typography', 'Arrows', 'Math']</default>
+      <summary>Enabled character sets (ordered)</summary>
+      <description>Ordered list of active language, symbol, and script sets. Earlier sets claim earlier positions (e.g. slot 1).</description>
+    </key>
+    <key name="custom-accents" type="s">
+      <default>'{}'</default>
+      <summary>Custom overrides and additions (JSON)</summary>
+      <description>JSON object mapping base keys to extra variants merged into the compiled table (or replacing it when override-table-only is true).</description>
+    </key>
+    <key name="custom-first" type="b">
+      <default>true</default>
+      <summary>Show custom variants first</summary>
+      <description>When merging custom-accents with enabled-sets, place custom variants at the front of each key.</description>
+    </key>
+    <key name="override-table-only" type="b">
+      <default>false</default>
+      <summary>Use custom JSON only</summary>
+      <description>Ignore enabled-sets and use only custom-accents as the full character table.</description>
+    </key>
+    <key name="user-presets" type="s">
+      <default>'{}'</default>
+      <summary>Saved user presets (JSON)</summary>
+      <description>Named preset tables saved or imported from JSON files.</description>
+    </key>
+    <key name="page-size" type="i">
+      <default>9</default>
+      <range min="0" max="60"/>
+      <summary>Variants per page (0 = All)</summary>
+      <description>Maximum variants shown per page. Set to 0 to display all variants without pagination (auto-wrapping into rows).</description>
+    </key>
+
+    <!-- Appearance & BMS+ Integration -->
+    <key name="theme-mode" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="dark"/>
+        <choice value="light"/>
+        <choice value="glass"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Popup theme mode</summary>
+      <description>auto: follows GNOME color-scheme (uses BMS+ blur when active). dark: always standalone solid dark. light: always standalone solid light. glass: extra-translucent frosted glass with BMS+ blur.</description>
+    </key>
+    <key name="use-system-accent" type="b">
+      <default>true</default>
+      <summary>Use system accent color</summary>
+      <description>Highlight the selected chip with GNOME's semantic accent color instead of default blue.</description>
+    </key>
+    <key name="corner-radius" type="i">
+      <default>14</default>
+      <range min="0" max="28"/>
+      <summary>Corner radius (px)</summary>
+      <description>Popup corner radius synced cleanly with Blur my Shell Plus blur masks.</description>
+    </key>
+    <key name="font-size" type="i">
+      <default>19</default>
+      <range min="14" max="28"/>
+      <summary>Character font size (px)</summary>
+      <description>Font size of candidate characters in the popup.</description>
+    </key>
+    <key name="show-numbers" type="b">
+      <default>true</default>
+      <summary>Show shortcut numbers</summary>
+      <description>Display 1–9 shortcut number labels on candidate chips.</description>
+    </key>
+    <key name="numbers-below" type="b">
+      <default>true</default>
+      <summary>Numbers below characters</summary>
+      <description>When show-numbers is true, place digit labels beneath each character instead of beside it.</description>
+    </key>
+    <key name="show-unicode-name" type="b">
+      <default>true</default>
+      <summary>Show Unicode name footer</summary>
+      <description>Display the selected character's code point and official Unicode name below the chips.</description>
+    </key>
+    <key name="show-case-toggle" type="b">
+      <default>true</default>
+      <summary>Show case toggle badge</summary>
+      <description>Display the clickable a↔A toggle badge when alternate-case variants exist.</description>
+    </key>
+    <key name="page-indicator-style" type="s">
+      <choices>
+        <choice value="buttons"/>
+        <choice value="dots"/>
+        <choice value="counter"/>
+        <choice value="arrows"/>
+      </choices>
+      <default>'buttons'</default>
+      <summary>Page indicator style</summary>
+      <description>Style of the multi-page indicator shown whenever variants span more than one page.</description>
+    </key>
+    <key name="animate-popup" type="b">
+      <default>true</default>
+      <summary>Smooth popup animations</summary>
+      <description>Subtle scale/fade opening animation (honors GNOME's global enable-animations setting).</description>
+    </key>
+    <key name="popup-position" type="s">
+      <choices>
+        <choice value="below-cursor"/>
+        <choice value="above-cursor"/>
+        <choice value="center"/>
+        <choice value="top"/>
+        <choice value="bottom"/>
+        <choice value="top-left"/>
+        <choice value="top-right"/>
+        <choice value="bottom-left"/>
+        <choice value="bottom-right"/>
+      </choices>
+      <default>'below-cursor'</default>
+      <summary>Popup position</summary>
+      <description>Where the popup appears relative to the cursor or active monitor.</description>
+    </key>
+    <key name="show-indicator" type="b">
+      <default>false</default>
+      <summary>Top-bar indicator</summary>
+      <description>Show an icon and quick menu in the GNOME Shell top bar.</description>
+    </key>
+
+    <!-- Apps & Layouts -->
+    <key name="layout-mode" type="s">
+      <choices>
+        <choice value="enabled"/>
+        <choice value="disabled"/>
+        <choice value="custom"/>
+      </choices>
+      <default>'enabled'</default>
+      <summary>Keyboard layout activation mode</summary>
+      <description>enabled: active on all keyboard layouts. disabled: inactive on all layouts. custom: active only on layouts listed in the layouts key.</description>
+    </key>
+    <key name="layouts" type="as">
+      <default>[]</default>
+      <summary>Custom active keyboard layouts</summary>
+      <description>XKB layout IDs where Accent Hold Plus is active when layout-mode is custom.</description>
+    </key>
+    <key name="excluded-apps" type="as">
+      <default>[]</default>
+      <summary>Excluded applications</summary>
+      <description>WM_CLASS, instance, or desktop/app IDs where press-and-hold is suppressed (manual shortcut still works).</description>
+    </key>
+  </schema>
+</schemalist>

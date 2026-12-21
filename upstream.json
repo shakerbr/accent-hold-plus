@@ -1,0 +1,30 @@
+{
+  "shell_version": "51",
+  "upstreams": [
+    {
+      "id": "accent-hold",
+      "name": "Accent Hold",
+      "uuid": "accent-hold@griffit.gmail.com",
+      "github": "d101c/accent-hold",
+      "license": "GPL-2.0",
+      "pinned_ego_version": 17,
+      "pinned_tag": "2.10",
+      "notes": "Core zero-daemon IBus input-method hook, press-and-hold state machine, shortcut modal picker, XWayland paste insert, and animated pick-mode demos"
+    },
+    {
+      "id": "quickaccent",
+      "name": "QuickAccent",
+      "github": "victormasson/QuickAccent",
+      "license": "MIT",
+      "pinned_tag": "v1.5.0",
+      "notes": "Complete 50-set character catalog (languages, symbols, currency, typography, arrows, math, IPA, and scripts) and Unicode description UX inspiration"
+    },
+    {
+      "id": "powertoys-quick-accent",
+      "name": "Microsoft PowerToys (Quick Accent)",
+      "github": "microsoft/PowerToys",
+      "license": "MIT",
+      "notes": "Special character mapping origins (via QuickAccent) and Hold+Space activation UX"
+    }
+  ]
+}

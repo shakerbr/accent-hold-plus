@@ -1,0 +1,19 @@
+{
+  "uuid": "accent-hold-plus@shakerbr",
+  "name": "Accent Hold Plus",
+  "description": "Zero-daemon Wayland accent and symbol picker for GNOME Shell — combines Accent Hold's zero-lag press-and-hold engine with a 60-set character catalog (including native Arabic, Kurdish/Sorani, Persian, Tashkeel, Cyrillic, Greek Polytonic, symbols, and PowerToys/QuickAccent sets), pagination, Hold+Space trigger, Unicode descriptions, per-app exclusions, and native Light/Dark/Blur my Shell Plus styling.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.accent-hold-plus",
+  "gettext-domain": "accent-hold-plus",
+  "url": "https://github.com/shakerbr/accent-hold-plus",
+  "version": 1,
+  "version-name": "1.0.0"
+}
