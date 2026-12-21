@@ -12,6 +12,12 @@ Combines [Accent Hold](https://github.com/d101c/accent-hold)'s zero-lag press-an
 [![Wayland](https://img.shields.io/badge/Session-Wayland%20Ready-26A269?style=for-the-badge)](https://wayland.freedesktop.org/)
 [![License: GPL-2.0](https://img.shields.io/badge/License-GPL--2.0-E66100?style=for-the-badge)](LICENSE)
 
+<br />
+
+<img src="assets/demo.gif" alt="Accent Hold Plus Demo" width="480" />
+
+<sub><a href="assets/demo.mp4">Watch MP4 demo (13s)</a></sub>
+
 </div>
 
 ---
@@ -35,7 +41,7 @@ Combines [Accent Hold](https://github.com/d101c/accent-hold)'s zero-lag press-an
 
 - **60 Toggleable, Reorderable Sets (`characterSets.js`)**: 43 language sets (including native **Arabic**, **Kurdish (Sorani / Arabic)**, **Persian**, **Arabic Tashkeel**, **Russian/Ukrainian Cyrillic**, **Greek Polytonic**, `German` with `ẞ`, `French`, `Spanish`, `Turkish`, `Kurdish`, `Greek`, `IPA`), 8 symbol sets (`Special`, `Currency`, `CurrencyExtended`, `Typography`, `Arrows`, `Math`, `ArabicNumerals`, `SymbolsExtended`), and 9 script sets (including `ArabicScript` and `Cyrillic` from Latin keys, `Hebrew`, `Yiddish`, `Cherokee`, `Osage`, `CanadianAboriginalSyllabics*`). Search by name or sample character (e.g. `ä`, `ڕ`, `€`, `→`).
 - **Priority Order & Zero Truncation**: Earlier sets claim earlier slots (e.g. put `German` first so `ä ö ü ß` take slot `1`). Keys with more than `page-size` variants (`0 = All`, or `5–60`) wrap cleanly across rows and paginate with your chosen `page-indicator-style` (`buttons`, `dots`, `counter`, or `arrows`).
-- **Activation & Rollover Guard**: Choose `hold` (Accent Hold), `space` (PowerToys `Key + Space`), `arrows`, `space-or-arrows`, or `hold-or-space`, with a configurable rollover guard (`space-min-hold-ms`) so fast typing never misfires and a separate `space-when-open` action (`dismiss`, `cycle`, or `confirm`).
+- **Activation, Rollover Window & Recently Used First**: Choose `hold` (Accent Hold), `space` (PowerToys `Key + Space`), `arrows`, `space-or-arrows`, or `hold-or-space`, with a dual-thumb rollover guard window (`180–480 ms` default, plus manual ms entry), a separate `space-when-open` action (`dismiss`, `cycle`, or `confirm`), and an optional **Recently used first** MRU toggle with separate history clearing.
 - **Native GNOME & Blur my Shell Plus Polish**: Adapts automatically to Light/Dark mode, GNOME semantic accent colors, live corner radius (`0–28 px`) synced cleanly to `bms-popup-blur-target`, 9 `popup-position` anchors (cursor-relative or screen edges/center), optional shortcut numbers (`Below`/`Beside`), Unicode name footer, and clickable `a↔A` case toggle (also works by tapping `Shift`).
 - **Wayland + XWayland Shortcut Picker (`Super+E`)**: Shares the exact same `PopupView`, anchors to the text cursor when available, wraps arrows/Tab, and falls back to safe `CLIPBOARD` + `PRIMARY` restore for XWayland/Qt 5.
 - **4-Page Libadwaita Preferences**: *General* (with dynamic per-mode rows and animated key demos), *Characters* (drag-and-drop ordering, collapsible sets, visual builder + 2-way JSON), *Appearance* (with live Cairo preview), and *Rules* (3-way layout mode and searchable app exclusions), with per-row/section resets and Reset All confirmation.
@@ -73,8 +79,7 @@ python3 scripts/extend-catalog.py
 ### Upstream Tracking & Uninstall
 
 - Upstreams are pinned in [upstream.json](upstream.json) (`d101c/accent-hold` v2.10, `victormasson/QuickAccent` v1.5.0, Microsoft PowerToys).
-- `dbusBridge.js` exports `io.github.shakerbr.AccentHoldPlus` so the zero-sudo universal IBus engine (`ibus/engine.py`) renders the exact same `PopupView` across **all** apps (GTK3/4, Files, Extension Manager, XWayland / Carrot Notes, Qt 5/6, terminals).
-- `ibusRedirect.js` transparently routes **any** allowed GNOME `xkb:*` layout (`us`, `ara`, `de`, `fr`, anything you add later) to the single layout-agnostic `accent-hold-plus:universal` engine (`<layout>default</layout>`), with zero hardcoded language lists, zero reinstall when adding layouts, and `org.gnome.desktop.input-sources sources` left 100% native. Non-XKB IMEs pass through untouched.
+- `dbusBridge.js` exports `io.github.shakerbr.AccentHoldPlus` (for native `PopupView` rendering + compositor-level `SendBackspace`) and transparently routes **any** allowed GNOME `xkb:*` layout (`us`, `ara`, `de`, `fr`, anything you add later) to the single layout-agnostic `accent-hold-plus:universal` engine (`<layout>default</layout>`), leaving `org.gnome.desktop.input-sources sources` 100% native. Non-XKB IMEs pass through untouched.
 - Install universal IBus support (zero `sudo`, zero `input` group, leaves system layouts untouched): `./ibus/install-ibus.sh` (undo anytime with `./ibus/uninstall-ibus.sh`).
 - Uninstall extension cleanly with `gnome-extensions uninstall accent-hold-plus@shakerbr`.
 

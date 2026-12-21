@@ -234,14 +234,6 @@ class HoldMachine:
         self.page_size = MAX_DIGIT_LABELS
         self.index = 0
 
-    def _preedit_mode(self) -> bool:
-        return bool(self._opt("preedit_mode", False))
-
-    def _preview_text(self) -> str:
-        if 0 <= self.index < len(self.candidates):
-            return self.candidates[self.index]
-        return self.base or ""
-
     def key(self, key: KeyEvent, now_ms: int = 0) -> tuple[bool, list[tuple]]:
         if key.keycode in self._swallowed:
             if key.release:
@@ -261,27 +253,21 @@ class HoldMachine:
         return consumed, actions
 
     def hold_elapsed(self) -> list[tuple]:
-        if self.state != ARMED:
-            return []
-        if not uses_hold_timer(self._opt("activation_mode", "hold")):
+        if self.state != ARMED or not uses_hold_timer(self._opt("activation_mode", "hold")):
             return []
         idx = -1 if self._opt("pick_mode", "stay") == "release" else 0
         return self._open_from_armed(idx)
 
     def _open_from_armed(self, initial_index: int) -> list[tuple]:
         variants = self._get_table().get(self.base or "")
-        if not isinstance(variants, list) or len(variants) == 0:
-            base = self.original_base or ""
-            preedit = self._preedit_mode()
+        if not isinstance(variants, list) or not variants:
             self._to_idle()
-            return [("commit", base)] if (preedit and base) else []
+            return []
         self.state = OPEN
         self.candidates = list(variants)
         self.page_size = normalize_page_size(self._opt("page_size", MAX_DIGIT_LABELS))
         self.index = min(initial_index, len(self.candidates) - 1)
         self._shift_tap_pending = False
-        if self._preedit_mode():
-            return [("preedit", self._preview_text()), ("show", self._payload())]
         return [("release", self.held_key), ("show", self._payload())]
 
     def candidate_clicked(self, index: int) -> list[tuple]:
@@ -298,45 +284,23 @@ class HoldMachine:
             return []
         pages = (total + size - 1) // size
         cur_page = self.index // size if self.index >= 0 else 0
-        next_page = (cur_page + delta) % pages
-        self.index = min(total - 1, next_page * size)
-        actions: list[tuple] = []
-        if self._preedit_mode():
-            actions.append(("preedit", self._preview_text()))
-        actions.append(("move", self.index))
-        return actions
+        self.index = min(total - 1, ((cur_page + delta) % pages) * size)
+        return [("move", self.index)]
 
     def toggle_case(self) -> list[tuple]:
         if self.state != OPEN:
             return []
         alt = alternate_case_char(self.base)
-        if not alt:
-            return []
-        variants = self._get_table().get(alt)
-        if not isinstance(variants, list) or len(variants) == 0:
+        variants = self._get_table().get(alt) if alt else None
+        if not isinstance(variants, list) or not variants:
             return []
         self.base = alt
         self.candidates = list(variants)
         self.index = -1 if self.index < 0 else min(self.index, len(self.candidates) - 1)
-        actions: list[tuple] = []
-        if self._preedit_mode():
-            actions.append(("preedit", self._preview_text()))
-        actions.append(("show", self._payload()))
-        return actions
+        return [("show", self._payload())]
 
-    def cancel(self, commit_preedit: bool = True) -> list[tuple]:
-        actions: list[tuple] = []
-        base = self.original_base or self.base or ""
-        was_active = self.state in (ARMED, OPEN)
-        if self.state == OPEN:
-            actions.append(("hide",))
-        elif self.state == ARMED:
-            actions.append(("disarm",))
-        if was_active and self._preedit_mode():
-            if commit_preedit and base:
-                actions.append(("commit", base))
-            else:
-                actions.append(("clear_preedit",))
+    def cancel(self) -> list[tuple]:
+        actions = [("hide",)] if self.state == OPEN else ([("disarm",)] if self.state == ARMED else [])
         self._to_idle()
         self._swallowed.clear()
         return actions
@@ -345,32 +309,26 @@ class HoldMachine:
         variants = self._get_table().get(key.char)
         if not key.release and not key.shortcut and isinstance(variants, list) and variants:
             self.state = ARMED
-            self.base = key.char
-            self.original_base = key.char
+            self.base = self.original_base = key.char
             self.held = key.keycode
             self.held_key = key
             self.armed_at = now_ms
             kind = "arm" if uses_hold_timer(self._opt("activation_mode", "hold")) else "track"
-            if self._preedit_mode():
-                return True, [("preedit", key.char), (kind, key)]
             return False, [(kind, key)]
         return False, []
 
     def _key_armed(self, key: KeyEvent, now_ms: int) -> tuple[bool, list[tuple]]:
         mode = self._opt("activation_mode", "hold")
-        preedit = self._preedit_mode()
         if key.keycode == self.held:
             if key.release:
-                base = self.original_base or ""
                 self._to_idle()
-                if preedit:
-                    return True, [("disarm",), ("commit", base)]
                 return False, [("disarm",)]
-            if preedit:
-                return True, []
             return uses_hold_timer(mode), []
 
-        guard_ok = (now_ms - self.armed_at) >= max(0, int(self._opt("space_min_hold_ms", 90)))
+        elapsed = now_ms - self.armed_at
+        min_ms = max(0, int(self._opt("space_min_hold_ms", 180)))
+        max_ms = max(0, int(self._opt("space_max_hold_ms", 480)))
+        guard_ok = elapsed >= min_ms and (max_ms == 0 or elapsed <= max(min_ms, max_ms))
         if not key.release and not key.shortcut and guard_ok:
             if key.name in NAV_SPACE and uses_space_trigger(mode):
                 actions = self._open_from_armed(0)
@@ -387,22 +345,11 @@ class HoldMachine:
         if key.release or key.modifier:
             return False, []
 
-        prev_base = self.original_base or ""
-        prev_held = self.held
         self._to_idle()
-        if preedit:
-            if prev_held is not None:
-                self._swallowed.add(prev_held)
-            if key.name in NAV_BACKSPACE and not key.shortcut:
-                return True, [("disarm",), ("clear_preedit",)]
-            consumed, actions = self._key_idle(key, now_ms)
-            return consumed, [("disarm",), ("commit", prev_base), *actions]
-
         consumed, actions = self._key_idle(key, now_ms)
         return consumed, [("disarm",), *actions]
 
     def _key_open(self, key: KeyEvent) -> tuple[bool, list[tuple]]:
-        preedit = self._preedit_mode()
         if key.shift_key and self._opt("shift_case_toggle", True):
             if not key.release:
                 self._shift_tap_pending = True
@@ -422,23 +369,16 @@ class HoldMachine:
                 self.released = True
                 if self._opt("pick_mode", "stay") == "release":
                     if self.index >= 0:
-                        actions = self._choose(self.index)
-                    else:
-                        base = self.original_base or ""
-                        self._to_idle()
-                        actions = [("hide",), ("commit", base)] if (preedit and base) else [("hide",)]
-                    return preedit, actions
-                return preedit, []
+                        return False, self._choose(self.index)
+                    self._to_idle()
+                    return False, [("hide",)]
+                return False, []
             if not self.released:
                 return True, []
             if self._opt("pick_mode", "stay") == "same-key" and not key.shortcut:
                 self._swallowed.add(key.keycode)
                 self.index = (self.index + 1) % len(self.candidates)
-                actions: list[tuple] = []
-                if preedit:
-                    actions.append(("preedit", self._preview_text()))
-                actions.append(("move", self.index))
-                return True, actions
+                return True, [("move", self.index)]
             return self._new_key(key)
 
         if key.release or key.modifier:
@@ -465,19 +405,13 @@ class HoldMachine:
             else:
                 start = (n - 1 if step < 0 else 0) if self.index < 0 else self.index + step
                 self.index = max(0, min(n - 1, start))
-            actions = [("move", self.index)]
-            if preedit:
-                actions.insert(0, ("preedit", self._preview_text()))
-            return True, actions
+            return True, [("move", self.index)]
 
         if key.name in NAV_SPACE and not key.shortcut:
             sp = self._opt("space_when_open", "dismiss")
             if sp == "cycle" or uses_space_trigger(self._opt("activation_mode", "hold")):
                 self.index = (self.index + 1) % len(self.candidates)
-                actions = [("move", self.index)]
-                if preedit:
-                    actions.insert(0, ("preedit", self._preview_text()))
-                return True, actions
+                return True, [("move", self.index)]
             if sp == "confirm" and self.index >= 0:
                 return True, self._choose(self.index)
             return self._dismiss_open(consume=False)
@@ -492,33 +426,16 @@ class HoldMachine:
         return self._new_key(key)
 
     def _dismiss_open(self, consume: bool) -> tuple[bool, list[tuple]]:
-        preedit = self._preedit_mode()
-        base = self.original_base or ""
-        if preedit and not self.released and self.held is not None:
-            self._swallowed.add(self.held)
         self._to_idle()
-        if preedit and base:
-            return consume, [("hide",), ("commit", base)]
         return consume, [("hide",)]
 
     def _new_key(self, key: KeyEvent) -> tuple[bool, list[tuple]]:
-        preedit = self._preedit_mode()
-        prev_base = self.original_base or ""
-        if preedit and not self.released and self.held is not None:
-            self._swallowed.add(self.held)
         self._to_idle()
         consumed, actions = self._key_idle(key, 0)
-        if preedit and prev_base:
-            return consumed, [("hide",), ("commit", prev_base), *actions]
         return consumed, [("hide",), *actions]
 
     def _choose(self, index: int) -> list[tuple]:
-        preedit = self._preedit_mode()
         base = self.original_base or self.base or ""
         text = self.candidates[index]
-        if preedit and not self.released and self.held is not None:
-            self._swallowed.add(self.held)
         self._to_idle()
-        if preedit:
-            return [("hide",), ("commit", text)]
         return [("hide",), ("replace", base, text)]

@@ -7,7 +7,7 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 
 import {KEY_ORDER, play, frameAt} from './demoScript.js';
-import {resolveAccentColor, resolveIsDark} from './popupStyle.js';
+import {resolveAccentColor, resolveIsDark} from './popupUtils.js';
 
 const HEIGHT = 114;
 const MIN_WIDTH = 380;

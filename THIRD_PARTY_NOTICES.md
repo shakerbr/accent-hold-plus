@@ -5,7 +5,7 @@
 ## Accent Hold (`d101c/accent-hold` v2.10)
 - **License:** GNU General Public License v2.0 (see `LICENSE`)
 - **Source:** https://github.com/d101c/accent-hold
-- **Used for:** Core zero-daemon IBus input-method hook (`imPatch.js`), press-and-hold engine foundation (`holdMachine.js`, `pressHold.js`), modal shortcut picker (`accentPicker.js`), XWayland clipboard paste fallback (`pasteInsert.js`), popup geometry (`placement.js`), panel indicator (`panelIndicator.js`), and animated pick-mode preference demos (`demo.js`, `demoScript.js`).
+- **Used for:** Core zero-daemon IBus input-method hook, press-and-hold engine foundation (`holdMachine.js`, `pressHold.js`), modal shortcut picker (`accentPicker.js`), XWayland clipboard paste fallback (`pasteInsert.js`), popup geometry (`popupUtils.js`), panel indicator (`extension.js`), and animated pick-mode preference demos (`demo.js`, `demoScript.js`).
 
 ## QuickAccent (`victormasson/QuickAccent` v1.5.0)
 - **License:** MIT License

@@ -4,6 +4,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as KeyboardStatus from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import {alternateCaseChar, effectivePageSize, MAX_DIGIT_LABELS} from './holdMachine.js';
+import {recordRecentPick} from './characterSets.js';
 import {isLayoutAllowed} from './pressHold.js';
 import {PasteInsert} from './pasteInsert.js';
 import {PopupView} from './popupView.js';
@@ -346,11 +347,13 @@ export class AccentPicker {
 
     _choose(i) {
         const ch = this._variants[i];
+        const base = this._base;
         const window = this._window;
         const usesIm = this._usesIm;
         this._close();
         if (!ch || !window)
             return;
+        recordRecentPick(this._settings, this._getTable(), base, ch);
         if (usesIm)
             this._commitWhenFocused(ch, window);
         else

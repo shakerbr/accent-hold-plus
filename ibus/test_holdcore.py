@@ -156,62 +156,22 @@ def test_plan_replacement():
     assert plan_replacement(snap("", 0), snap("محمد", 1, 4), "م") == ("backspace", 2)
 
 
-def test_preedit_universal_flow():
-    opts = {
-        "preedit_mode": True,
-        "activation_mode": "space-or-arrows",
-        "pick_mode": "release",
-        "space_min_hold_ms": 90,
-    }
-    m = HoldMachine(lambda: TABLE, lambda: opts)
-
-    # 1. Normal quick tap: shows preedit at 0 ms, commits on release
-    c, actions = m.key(key_a(), 0)
-    assert c is True and actions[0] == ("preedit", "a") and actions[1][0] == "track"
-    c, actions = m.key(key_a(release=True), 50)
-    assert c is True and actions == [("disarm",), ("commit", "a")]
-
-    # 2. Fast typing rollover: 'a' down -> 'e' down -> 'a' up -> 'e' up -> "ae" in exact order
-    c, actions = m.key(key_a(), 100)
-    assert c is True and actions[0] == ("preedit", "a")
-    c, actions = m.key(KeyEvent(keyval=0x65, keycode=18, char="e"), 140)
-    assert c is True and ("commit", "a") in actions and ("preedit", "e") in actions
-    # Swallowed release of 'a' does not leak or double-commit
-    c, actions = m.key(key_a(release=True), 160)
-    assert c is True and actions == []
-    c, actions = m.key(KeyEvent(keyval=0x65, keycode=18, char="e", release=True), 190)
-    assert c is True and actions == [("disarm",), ("commit", "e")]
-
-    # 3. Fast Space rollover (<90 ms): commits 'a' and lets Space pass through -> "a "
-    m.key(key_a(), 300)
-    c, actions = m.key(key_space(), 340)
-    assert c is False and actions == [("disarm",), ("commit", "a")]
-    assert m.key(key_a(release=True), 370) == (True, [])
-
-    # 4. Intentional Key + Space + cycle + release: live preedit preview, pure commit (zero BackSpace/delete!)
+def test_rollover_guard_window():
+    m = HoldMachine(
+        lambda: TABLE,
+        lambda: {"activation_mode": "space", "space_min_hold_ms": 100, "space_max_hold_ms": 500},
+    )
     m.key(key_a(), 1000)
-    c, actions = m.key(key_space(), 1120)
-    assert c is True and ("preedit", "ä") in actions and any(a[0] == "show" for a in actions)
-    m.key(key_space(release=True), 1140)
-    c, actions = m.key(key_space(), 1180)
-    assert c is True and actions == [("preedit", "à"), ("move", 1)]
-    m.key(key_space(release=True), 1200)
-    c, actions = m.key(key_a(release=True), 1250)
-    assert c is True and actions == [("hide",), ("commit", "à")]
+    c, _ = m.key(key_space(), 1050)
+    assert not c and m.state == "idle"
 
-    # 5. Escape restores original base char
     m.key(key_a(), 2000)
-    m.key(key_space(), 2120)
-    m.key(key_space(release=True), 2140)
-    c, actions = m.key(KeyEvent(keyval=0xFF1B, keycode=1, name="Escape"), 2200)
-    assert c is True and actions == [("hide",), ("commit", "a")]
-    assert m.key(key_a(release=True), 2250) == (True, [])
+    c, _ = m.key(key_space(), 2600)
+    assert not c and m.state == "idle"
 
-    # 6. BackSpace while armed clears preedit cleanly
     m.key(key_a(), 3000)
-    c, actions = m.key(KeyEvent(keyval=0xFF08, keycode=14, name="BackSpace"), 3050)
-    assert c is True and actions == [("disarm",), ("clear_preedit",)]
-    assert m.key(key_a(release=True), 3090) == (True, [])
+    c, _ = m.key(key_space(), 3250)
+    assert c and m.state == "open"
 
 
 def main():
@@ -224,7 +184,7 @@ def main():
         test_surrounding_helpers,
         test_arabic_hold_no_alt_case,
         test_plan_replacement,
-        test_preedit_universal_flow,
+        test_rollover_guard_window,
     ]
     for fn in tests:
         fn()

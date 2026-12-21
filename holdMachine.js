@@ -210,7 +210,8 @@ export class HoldMachine {
                 activationMode: () => 'hold',
                 pickMode: () => pickOnRelease() ? 'release' : (sameKeyNext() ? 'same-key' : 'stay'),
                 spaceWhenOpen: () => 'dismiss',
-                spaceMinHoldMs: () => 90,
+                spaceMinHoldMs: () => 180,
+                spaceMaxHoldMs: () => 480,
                 shiftCaseToggle: () => false,
                 useNumberKeys: () => true,
                 wrapNavigation: () => true,
@@ -222,7 +223,8 @@ export class HoldMachine {
                 activationMode: opts.activationMode ?? (() => 'hold'),
                 pickMode: opts.pickMode ?? (() => 'stay'),
                 spaceWhenOpen: opts.spaceWhenOpen ?? (() => 'dismiss'),
-                spaceMinHoldMs: opts.spaceMinHoldMs ?? (() => 90),
+                spaceMinHoldMs: opts.spaceMinHoldMs ?? (() => 180),
+                spaceMaxHoldMs: opts.spaceMaxHoldMs ?? (() => 480),
                 shiftCaseToggle: opts.shiftCaseToggle ?? (() => true),
                 useNumberKeys: opts.useNumberKeys ?? (() => true),
                 wrapNavigation: opts.wrapNavigation ?? (() => true),
@@ -384,7 +386,9 @@ export class HoldMachine {
 
         const mode = this._activationMode();
         const elapsed = nowMs - this.armedAt;
-        const guardOk = elapsed >= Math.max(0, this._opts.spaceMinHoldMs());
+        const minMs = Math.max(0, this._opts.spaceMinHoldMs());
+        const maxMs = Math.max(0, this._opts.spaceMaxHoldMs());
+        const guardOk = elapsed >= minMs && (maxMs === 0 || elapsed <= Math.max(minMs, maxMs));
 
         if (!key.release && !key.shortcut && guardOk) {
             if (NAV_SPACE.has(key.name) && usesSpaceTrigger(mode)) {
@@ -538,4 +542,37 @@ export class HoldMachine {
         this.pageSize = MAX_DIGIT_LABELS;
         this.index = 0;
     }
+}
+
+const IM_CONSUMED = {};
+
+export function installKeyFilter(proto, filter) {
+    const origProcess = proto.process_key_event_async;
+    const origFinish = proto.process_key_event_async_finish;
+    let active = true;
+
+    const wrapProcess = function (...args) {
+        const cb = args[args.length - 1];
+        if (active && typeof cb === 'function' && filter(args[0], args[1], args[2])) {
+            cb(this, IM_CONSUMED);
+            return undefined;
+        }
+        return origProcess.apply(this, args);
+    };
+    const wrapFinish = function (res) {
+        return res === IM_CONSUMED ? true : origFinish.call(this, res);
+    };
+
+    proto.process_key_event_async = wrapProcess;
+    proto.process_key_event_async_finish = wrapFinish;
+
+    return {
+        remove() {
+            active = false;
+            if (proto.process_key_event_async === wrapProcess)
+                proto.process_key_event_async = origProcess;
+            if (proto.process_key_event_async_finish === wrapFinish)
+                proto.process_key_event_async_finish = origFinish;
+        },
+    };
 }

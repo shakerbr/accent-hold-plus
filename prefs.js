@@ -23,7 +23,7 @@ import {
 } from './characterSets.js';
 import {describeText} from './unicodeNames.js';
 import {usesHoldTimer, usesSpaceTrigger, usesArrowTrigger} from './holdMachine.js';
-import {resolveAccentColor, resolveIsDark} from './popupStyle.js';
+import {resolveAccentColor, resolveIsDark} from './popupUtils.js';
 import {buildPickGroup} from './demo.js';
 
 const SHORTCUT_KEY = 'accent-hold-plus-shortcut';
@@ -39,8 +39,8 @@ function resolveLayoutLabel(xkbInfo, id) {
     return {display: id, short: id};
 }
 
-const ACTIVATION_KEYS = ['press-and-hold', 'activation-mode', 'hold-ms', 'space-min-hold-ms', 'space-when-open'];
-const SELECTION_KEYS = ['use-number-keys', 'shift-case-toggle', 'wrap-navigation'];
+const ACTIVATION_KEYS = ['press-and-hold', 'activation-mode', 'hold-ms', 'space-min-hold-ms', 'space-max-hold-ms', 'space-when-open'];
+const SELECTION_KEYS = ['use-number-keys', 'shift-case-toggle', 'wrap-navigation', 'sort-by-recent'];
 const SHORTCUT_KEYS = ['enabled', SHORTCUT_KEY, 'delay-ms', 'popup-timeout-ms'];
 const TIMING_KEYS = ['terminal-commit-delay-ms', 'show-indicator'];
 const THEME_KEYS = ['theme-mode', 'use-system-accent', 'corner-radius'];
@@ -229,6 +229,218 @@ export default class AccentHoldPlusPreferences extends ExtensionPreferences {
         return row;
     }
 
+    _makeRangeSliderRow(settings, interfaceSettings, minKey, maxKey, title, sliderMin, sliderMax, step, unit = '', hardMax = 5000) {
+        const row = new Adw.PreferencesRow({activatable: false});
+        const outer = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 4,
+            margin_top: 10, margin_bottom: 8, margin_start: 14, margin_end: 14,
+        });
+        const header = new Gtk.Box({orientation: Gtk.Orientation.HORIZONTAL, spacing: 6});
+        header.append(new Gtk.Label({label: title, xalign: 0, hexpand: true}));
+
+        const defMin = settings.get_default_value(minKey).unpack();
+        const defMax = settings.get_default_value(maxKey).unpack();
+        const makeEntry = val => new Gtk.Entry({
+            text: String(val),
+            width_chars: 4,
+            max_width_chars: 5,
+            xalign: 0.5,
+            input_purpose: Gtk.InputPurpose.DIGITS,
+            valign: Gtk.Align.CENTER,
+            css_classes: ['numeric'],
+        });
+        const minEntry = makeEntry(settings.get_int(minKey));
+        const maxEntry = makeEntry(settings.get_int(maxKey));
+        header.append(minEntry);
+        header.append(new Gtk.Label({label: '–', css_classes: ['dim-label'], valign: Gtk.Align.CENTER}));
+        header.append(maxEntry);
+        if (unit)
+            header.append(new Gtk.Label({label: unit, css_classes: ['dim-label'], valign: Gtk.Align.CENTER}));
+
+        const resetBtn = new Gtk.Button({
+            icon_name: 'edit-undo-symbolic',
+            tooltip_text: _('Reset (%s–%s %s)').replace('%s', String(defMin)).replace('%s', String(defMax)).replace('%s', unit).trim(),
+            valign: Gtk.Align.CENTER,
+            css_classes: ['flat', 'circular'],
+        });
+        resetBtn.connect('clicked', () => {
+            settings.reset(minKey);
+            settings.reset(maxKey);
+        });
+        header.append(resetBtn);
+
+        const area = new Gtk.DrawingArea({hexpand: true, content_height: 28});
+        const PAD = 11;
+        let activeThumb = null;   // 'min' | 'max' | null
+        let hoverThumb = null;
+        let syncing = false;
+
+        const getBounds = () => {
+            const lo = Math.max(0, Math.min(hardMax, settings.get_int(minKey)));
+            const hi = Math.max(lo, Math.min(hardMax, settings.get_int(maxKey)));
+            return [lo, hi];
+        };
+        const valToX = (v, w) => {
+            const frac = (Math.max(sliderMin, Math.min(sliderMax, v)) - sliderMin) / Math.max(1, sliderMax - sliderMin);
+            return PAD + frac * Math.max(1, w - PAD * 2);
+        };
+        const xToVal = (x, w) => {
+            const frac = Math.max(0, Math.min(1, (x - PAD) / Math.max(1, w - PAD * 2)));
+            const raw = sliderMin + frac * (sliderMax - sliderMin);
+            return Math.max(sliderMin, Math.min(sliderMax, Math.round(raw / step) * step));
+        };
+
+        const applyPair = (lo, hi) => {
+            lo = Math.max(0, Math.min(hardMax, Math.round(lo)));
+            hi = Math.max(lo, Math.min(hardMax, Math.round(hi)));
+            syncing = true;
+            if (settings.get_int(minKey) !== lo)
+                settings.set_int(minKey, lo);
+            if (settings.get_int(maxKey) !== hi)
+                settings.set_int(maxKey, hi);
+            syncing = false;
+            syncUi();
+        };
+
+        const syncUi = () => {
+            const [lo, hi] = getBounds();
+            if (minEntry.text !== String(lo))
+                minEntry.text = String(lo);
+            if (maxEntry.text !== String(hi))
+                maxEntry.text = String(hi);
+            resetBtn.sensitive = !(settings.get_int(minKey) === defMin && settings.get_int(maxKey) === defMax);
+            area.queue_draw();
+        };
+
+        const commitEntries = () => {
+            const [curLo, curHi] = getBounds();
+            const parsedMin = parseInt(minEntry.text.trim(), 10);
+            const parsedMax = parseInt(maxEntry.text.trim(), 10);
+            let lo = Number.isFinite(parsedMin) ? Math.max(0, Math.min(hardMax, parsedMin)) : curLo;
+            let hi = Number.isFinite(parsedMax) ? Math.max(0, Math.min(hardMax, parsedMax)) : curHi;
+            if (lo > hi) {
+                if (minEntry.has_focus)
+                    hi = lo;
+                else
+                    lo = hi;
+            }
+            applyPair(lo, hi);
+        };
+        for (const entry of [minEntry, maxEntry]) {
+            entry.connect('activate', commitEntries);
+            const fc = new Gtk.EventControllerFocus();
+            fc.connect('leave', commitEntries);
+            entry.add_controller(fc);
+        }
+
+        area.set_draw_func((_a, cr, w, h) => {
+            const [lo, hi] = getBounds();
+            const isDark = resolveIsDark('auto', interfaceSettings);
+            const [ar, ag, ab] = resolveAccentColor(interfaceSettings, true).rgb.map(c => c / 255);
+            const cy = h / 2;
+            const trackH = 4;
+            const x1 = valToX(lo, w);
+            const x2 = valToX(hi, w);
+
+            // Background track
+            roundedRect(cr, PAD, cy - trackH / 2, Math.max(1, w - PAD * 2), trackH, trackH / 2);
+            if (isDark)
+                cr.setSourceRGBA(1, 1, 1, 0.18);
+            else
+                cr.setSourceRGBA(0, 0, 0, 0.16);
+            cr.fill();
+
+            // Active [min, max] range highlight
+            roundedRect(cr, x1, cy - trackH / 2, Math.max(trackH, x2 - x1), trackH, trackH / 2);
+            cr.setSourceRGBA(ar, ag, ab, 0.95);
+            cr.fill();
+
+            // Two thumbs
+            for (const [which, tx] of [['min', x1], ['max', x2]]) {
+                const r = activeThumb === which ? 9 : (hoverThumb === which ? 8.5 : 7.5);
+                cr.arc(tx, cy, r + 1.5, 0, Math.PI * 2);
+                cr.setSourceRGBA(0, 0, 0, isDark ? 0.35 : 0.18);
+                cr.fill();
+                cr.arc(tx, cy, r, 0, Math.PI * 2);
+                cr.setSourceRGB(1, 1, 1);
+                cr.fill();
+                cr.arc(tx, cy, r, 0, Math.PI * 2);
+                cr.setSourceRGBA(ar, ag, ab, activeThumb === which ? 1 : 0.85);
+                cr.setLineWidth(activeThumb === which ? 2.2 : 1.6);
+                cr.stroke();
+            }
+        });
+
+        let dragStartX = 0;
+        const drag = new Gtk.GestureDrag();
+        drag.connect('drag-begin', (_g, startX) => {
+            dragStartX = startX;
+            const w = area.get_width();
+            const [lo, hi] = getBounds();
+            const dMin = Math.abs(startX - valToX(lo, w));
+            const dMax = Math.abs(startX - valToX(hi, w));
+            activeThumb = dMin <= dMax ? 'min' : 'max';
+            const v = xToVal(startX, w);
+            applyPair(activeThumb === 'min' ? Math.min(v, hi) : lo, activeThumb === 'max' ? Math.max(v, lo) : hi);
+        });
+        drag.connect('drag-update', (_g, offsetX) => {
+            if (!activeThumb)
+                return;
+            const w = area.get_width();
+            const [lo, hi] = getBounds();
+            const v = xToVal(dragStartX + offsetX, w);
+            if (activeThumb === 'min')
+                applyPair(Math.min(v, hi), hi);
+            else
+                applyPair(lo, Math.max(v, lo));
+        });
+        drag.connect('drag-end', () => {
+            activeThumb = null;
+            area.queue_draw();
+        });
+        area.add_controller(drag);
+
+        const motion = new Gtk.EventControllerMotion();
+        motion.connect('motion', (_m, mx) => {
+            if (activeThumb)
+                return;
+            const w = area.get_width();
+            const [lo, hi] = getBounds();
+            const dMin = Math.abs(mx - valToX(lo, w));
+            const dMax = Math.abs(mx - valToX(hi, w));
+            const next = Math.min(dMin, dMax) <= 16 ? (dMin <= dMax ? 'min' : 'max') : null;
+            if (next !== hoverThumb) {
+                hoverThumb = next;
+                area.queue_draw();
+            }
+        });
+        motion.connect('leave', () => {
+            hoverThumb = null;
+            area.queue_draw();
+        });
+        area.add_controller(motion);
+
+        const onSettingChanged = () => {
+            if (!syncing)
+                syncUi();
+        };
+        const cid1 = settings.connect(`changed::${minKey}`, onSettingChanged);
+        const cid2 = settings.connect(`changed::${maxKey}`, onSettingChanged);
+        const cid3 = interfaceSettings.connect('changed', () => area.queue_draw());
+        row.connect('destroy', () => {
+            settings.disconnect(cid1);
+            settings.disconnect(cid2);
+            interfaceSettings.disconnect(cid3);
+        });
+
+        syncUi();
+        outer.append(header);
+        outer.append(area);
+        row.child = outer;
+        return row;
+    }
+
     _makeComboRow(settings, key, title, options) {
         const model = Gtk.StringList.new(options.map(o => o[1]));
         const row = new Adw.ComboRow({title, model, use_markup: false});
@@ -278,7 +490,7 @@ export default class AccentHoldPlusPreferences extends ExtensionPreferences {
         ]));
 
         const holdRow = this._makeSliderRow(settings, 'hold-ms', _('Hold duration'), 150, 1500, 25, 'ms');
-        const guardRow = this._makeSliderRow(settings, 'space-min-hold-ms', _('Rollover guard'), 0, 300, 10, 'ms');
+        const guardRow = this._makeRangeSliderRow(settings, interfaceSettings, 'space-min-hold-ms', 'space-max-hold-ms', _('Rollover guard'), 0, 1000, 10, 'ms', 5000);
         const spaceOpenRow = this._makeComboRow(settings, 'space-when-open', _('Space when open'), [
             ['dismiss', _('Dismiss')],
             ['cycle', _('Cycle')],
@@ -307,6 +519,44 @@ export default class AccentHoldPlusPreferences extends ExtensionPreferences {
         selectionGroup.add(this._makeSwitchRow(settings, 'use-number-keys', _('Select with number keys')));
         selectionGroup.add(this._makeSwitchRow(settings, 'shift-case-toggle', _('Tap Shift to toggle case')));
         selectionGroup.add(this._makeSwitchRow(settings, 'wrap-navigation', _('Wrap arrows at ends')));
+        const recentRow = this._makeSwitchRow(settings, 'sort-by-recent', _('Recently used first'));
+        const clearHistBtn = new Gtk.Button({
+            icon_name: 'user-trash-symbolic',
+            tooltip_text: _('Clear recent history'),
+            valign: Gtk.Align.CENTER,
+            css_classes: ['flat', 'circular'],
+        });
+        const syncHistBtn = () => {
+            const parsed = parseTable(settings.get_string('recent-picks'));
+            clearHistBtn.sensitive = Boolean(parsed && Object.keys(parsed).length > 0);
+        };
+        syncHistBtn();
+        clearHistBtn.connect('clicked', () => {
+            const dialog = new Adw.AlertDialog({
+                heading: _('Clear Recent History?'),
+                body: _('Stored recently used accent order will be cleared.'),
+            });
+            dialog.add_response('cancel', _('Cancel'));
+            dialog.add_response('clear', _('Clear'));
+            dialog.set_response_appearance('clear', Adw.ResponseAppearance.DESTRUCTIVE);
+            dialog.set_default_response('cancel');
+            dialog.set_close_response('cancel');
+            dialog.connect('response', (_d, resp) => {
+                if (resp === 'clear') {
+                    settings.reset('recent-picks');
+                    this._toast(_('Recent history cleared'));
+                }
+            });
+            dialog.present(this._window);
+        });
+        const hid = settings.connect('changed::recent-picks', syncHistBtn);
+        page.connect('destroy', () => settings.disconnect(hid));
+        recentRow.add_suffix(clearHistBtn);
+        const sw = recentRow.activatable_widget;
+        const suffixBox = sw?.get_parent();
+        if (suffixBox?.reorder_child_after)
+            suffixBox.reorder_child_after(clearHistBtn, null);
+        selectionGroup.add(recentRow);
 
         // Animated pick mode demos
         page.add(buildPickGroup(

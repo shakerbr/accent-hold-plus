@@ -57,7 +57,7 @@ export function mergeTables(base, extra) {
 
 // Compile the active lookup table from ordered enabledSets + optional custom JSON.
 export function compileCharacterTable(enabledSets, customTable = {}, options = {}) {
-    const {customFirst = true, overrideOnly = false} = options;
+    const {customFirst = true, overrideOnly = false, recentPicks = null} = options;
     const safeCustom = customTable && typeof customTable === 'object' ? customTable : {};
     const out = {};
     const appendTable = tbl => {
@@ -107,7 +107,34 @@ export function compileCharacterTable(enabledSets, customTable = {}, options = {
     }
     if (!customFirst)
         appendTable(safeCustom);
+    if (recentPicks && typeof recentPicks === 'object') {
+        for (const [k, recents] of Object.entries(recentPicks)) {
+            const list = out[k];
+            if (!list || !Array.isArray(recents) || recents.length === 0)
+                continue;
+            const promoted = [];
+            for (const v of recents) {
+                if (list.includes(v) && !promoted.includes(v))
+                    promoted.push(v);
+            }
+            if (promoted.length > 0)
+                out[k] = promoted.concat(list.filter(v => !promoted.includes(v)));
+        }
+    }
     return out;
+}
+
+export function recordRecentPick(settings, table, base, variant) {
+    if (!settings || !base || !variant || !settings.get_boolean('sort-by-recent'))
+        return;
+    const alt = base.length === 1 ? (base === base.toLowerCase() ? base.toUpperCase() : base.toLowerCase()) : '';
+    const key = table?.[base]?.includes(variant) ? base : (alt && table?.[alt]?.includes(variant) ? alt : base);
+    const map = parseTable(settings.get_string('recent-picks')) ?? {};
+    const prev = Array.isArray(map[key]) ? map[key] : [];
+    if (prev[0] === variant)
+        return;
+    map[key] = [variant, ...prev.filter(v => v !== variant)].slice(0, 8);
+    settings.set_string('recent-picks', JSON.stringify(map));
 }
 
 // Return {sets, keys, chars} summary stats for a compiled table.

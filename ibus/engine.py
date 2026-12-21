@@ -48,7 +48,7 @@ _DEBUG_ENABLED = False
 BACKSPACE_KEYCODE = 14
 RELEASE_MASK = int(IBus.ModifierType.RELEASE_MASK)
 KEYPAD_DIGITS = {f"KP_{d}": d - 1 for d in range(1, 10)}
-TABLE_KEYS = frozenset(("enabled-sets", "custom-accents", "custom-first", "override-table-only"))
+TABLE_KEYS = frozenset(("enabled-sets", "custom-accents", "custom-first", "override-table-only", "sort-by-recent", "recent-picks"))
 
 MODIFIER_KEYS = {
     "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
@@ -165,24 +165,33 @@ def _merge_into(out: dict[str, list[str]], seen_map: dict[str, set[str]], extra:
                     bucket.append(v)
 
 
-def compile_table(catalog, enabled_sets, custom_table, custom_first=True, override_only=False):
+def compile_table(catalog, enabled_sets, custom_table, custom_first=True, override_only=False, recent_picks=None):
     out: dict[str, list[str]] = {}
     seen_map: dict[str, set[str]] = {}
     if override_only:
         _merge_into(out, seen_map, custom_table)
-        return out
-    if custom_first and custom_table:
-        _merge_into(out, seen_map, custom_table)
-    seen_sets = set()
-    for sid in enabled_sets:
-        if sid in seen_sets:
-            continue
-        seen_sets.add(sid)
-        entry = catalog.get(sid)
-        if entry is not None:
-            _merge_into(out, seen_map, entry)
-    if not custom_first and custom_table:
-        _merge_into(out, seen_map, custom_table)
+    else:
+        if custom_first and custom_table:
+            _merge_into(out, seen_map, custom_table)
+        seen_sets = set()
+        for sid in enabled_sets:
+            if sid in seen_sets:
+                continue
+            seen_sets.add(sid)
+            entry = catalog.get(sid)
+            if entry is not None:
+                _merge_into(out, seen_map, entry)
+        if not custom_first and custom_table:
+            _merge_into(out, seen_map, custom_table)
+    if recent_picks:
+        for k, recents in recent_picks.items():
+            lst = out.get(k)
+            if not lst or not recents:
+                continue
+            promoted = [v for v in dict.fromkeys(recents) if v in lst]
+            if promoted:
+                pset = set(promoted)
+                out[k] = promoted + [v for v in lst if v not in pset]
     return out
 
 
@@ -229,6 +238,9 @@ class AccentHoldPlusEngine(IBus.Engine):
         self._name_cache: dict[int, str] = {}
         self._hold_id = 0
         self._commit_id = 0
+        self._verify_id = 0
+        self._pending_delete: tuple[str, int, str, int] | None = None
+        self._delete_surrounding_broken = False
         self._arm_snapshot: dict | None = None
         self._cursor = (0, 0, 0, 0)
         self._purpose = IBus.InputPurpose.FREE_FORM
@@ -284,12 +296,18 @@ class AccentHoldPlusEngine(IBus.Engine):
         if rebuild_table:
             enabled_sets = self._settings.get_strv("enabled-sets")
             custom = parse_custom_table(self._settings.get_string("custom-accents"))
+            recent = (
+                parse_custom_table(self._settings.get_string("recent-picks"))
+                if self._settings.get_boolean("sort-by-recent")
+                else None
+            )
             self._table = compile_table(
                 self._catalog,
                 enabled_sets,
                 custom,
                 custom_first=self._settings.get_boolean("custom-first"),
                 override_only=self._settings.get_boolean("override-table-only"),
+                recent_picks=recent,
             )
         self._enabled = self._settings.get_boolean("press-and-hold")
         self._paused = self._settings.get_boolean("paused")
@@ -302,6 +320,7 @@ class AccentHoldPlusEngine(IBus.Engine):
             "activation_mode": self._settings.get_string("activation-mode"),
             "hold_ms": self._hold_ms,
             "space_min_hold_ms": self._settings.get_int("space-min-hold-ms"),
+            "space_max_hold_ms": self._settings.get_int("space-max-hold-ms"),
             "space_when_open": self._settings.get_string("space-when-open"),
             "pick_mode": self._settings.get_string("pick-mode"),
             "shift_case_toggle": self._settings.get_boolean("shift-case-toggle"),
@@ -311,7 +330,6 @@ class AccentHoldPlusEngine(IBus.Engine):
             "terminal_commit_delay_ms": self._terminal_commit_delay_ms,
             "layout_mode": self._layout_mode,
             "layouts": self._settings.get_strv("layouts"),
-            "preedit_mode": False,
         }
         self._update_active_fast()
 
@@ -348,6 +366,9 @@ class AccentHoldPlusEngine(IBus.Engine):
 
     def do_focus_in(self):
         _refresh_debug_flag()
+        self._delete_surrounding_broken = False
+        self._pending_delete = None
+        self._remove_source("_verify_id")
         # Async D-Bus query -> 0 ms main-thread block on Alt-Tab / focus changes.
         self._conn.call(
             "org.gnome.Shell", BUS_PATH, BUS_NAME, "GetContextState",
@@ -399,9 +420,25 @@ class AccentHoldPlusEngine(IBus.Engine):
         if _DEBUG_ENABLED:
             trace("caps", caps=int(caps), surrounding=self._surrounding_supported)
 
+    def do_set_surrounding_text(self, text, cursor_pos, anchor_pos):
+        IBus.Engine.do_set_surrounding_text(self, text, cursor_pos, anchor_pos)
+        if self._pending_delete is not None:
+            commit_text, _count, orig_text, orig_cursor = self._pending_delete
+            new_text = text.get_text() if text is not None else ""
+            new_cursor = int(cursor_pos)
+            if new_text != orig_text or new_cursor < orig_cursor:
+                self._pending_delete = None
+                self._remove_source("_verify_id")
+                if _DEBUG_ENABLED:
+                    trace("delete_confirmed", new_text=new_text, new_cursor=new_cursor)
+                self.commit_text(IBus.Text.new_from_string(commit_text))
+
     def do_focus_out(self):
         self._cursor = (0, 0, 0, 0)
         self._arm_snapshot = None
+        self._delete_surrounding_broken = False
+        self._pending_delete = None
+        self._remove_source("_verify_id")
         if _DEBUG_ENABLED:
             trace("focus_out", state=self._machine.state)
         self._cancel()
@@ -416,6 +453,9 @@ class AccentHoldPlusEngine(IBus.Engine):
 
     def do_disable(self):
         self._arm_snapshot = None
+        self._delete_surrounding_broken = False
+        self._pending_delete = None
+        self._remove_source("_verify_id")
         self._cancel()
 
     def do_candidate_clicked(self, index, _button, _state):
@@ -458,6 +498,9 @@ class AccentHoldPlusEngine(IBus.Engine):
         return name
 
     def do_process_key_event(self, keyval, keycode, state):
+        if self._pending_delete is not None and not (state & RELEASE_MASK):
+            self._remove_source("_verify_id")
+            self._on_delete_verify_timeout()
         if not self._active_fast:
             return False
 
@@ -521,16 +564,6 @@ class AccentHoldPlusEngine(IBus.Engine):
                 self._hide()
             elif kind == "replace":
                 self._replace(action[1], action[2])
-            elif kind == "preedit":
-                text = action[1]
-                self.update_preedit_text_with_mode(
-                    IBus.Text.new_from_string(text), len(text), True, IBus.PreeditFocusMode.COMMIT
-                )
-            elif kind == "commit":
-                self.hide_preedit_text()
-                self.commit_text(IBus.Text.new_from_string(action[1]))
-            elif kind == "clear_preedit":
-                self.hide_preedit_text()
 
     def _on_hold_timer(self) -> bool:
         self._hold_id = 0
@@ -570,16 +603,49 @@ class AccentHoldPlusEngine(IBus.Engine):
         else:
             self._dbus_call("HidePopup")
 
+    def _record_recent(self, base: str, variant: str) -> None:
+        if not self._settings or not base or not variant or not self._settings.get_boolean("sort-by-recent"):
+            return
+        alt = base.upper() if len(base) == 1 and base == base.lower() else (base.lower() if len(base) == 1 else "")
+        key = base if variant in self._table.get(base, ()) else (alt if alt and variant in self._table.get(alt, ()) else base)
+        rec = parse_custom_table(self._settings.get_string("recent-picks"))
+        prev = rec.get(key, [])
+        if prev and prev[0] == variant:
+            return
+        rec[key] = [variant, *[v for v in prev if v != variant]][:8]
+        self._settings.set_string("recent-picks", json.dumps(rec, ensure_ascii=False))
+
     def _replace(self, base: str, text: str) -> None:
+        self._record_recent(base, text)
+        self._pending_delete = None
+        self._remove_source("_verify_id")
+        self._remove_source("_commit_id")
         before = self._arm_snapshot
         self._arm_snapshot = None
         now = self._snapshot_surrounding()
         strategy, count = plan_replacement(before, now, base)
         if _DEBUG_ENABLED:
-            trace("replace", base=base, text=text, before=before, now=now, strategy=strategy, count=count)
+            trace(
+                "replace",
+                base=base,
+                text=text,
+                before=before,
+                now=now,
+                strategy=strategy,
+                count=count,
+                del_broken=self._delete_surrounding_broken,
+            )
         if strategy == "delete_surrounding" and count > 0:
+            if self._delete_surrounding_broken:
+                self._replace_via_backspace(count, text)
+                return
             self.delete_surrounding_text(-count, count)
-            self.commit_text(IBus.Text.new_from_string(text))
+            try:
+                self.get_surrounding_text()
+            except Exception:
+                pass
+            self._pending_delete = (text, count, now["text"], now["cursor"])
+            self._verify_id = GLib.timeout_add(35, self._on_delete_verify_timeout)
             return
         if strategy == "sentinel_delete":
             # Replace any visible or invisible autocomplete selection with NBSP, then remove
@@ -589,9 +655,35 @@ class AccentHoldPlusEngine(IBus.Engine):
             self.delete_surrounding_text(-count, count)
             self.commit_text(IBus.Text.new_from_string(text))
             return
-        for _ in range(max(1, count)):
-            self.forward_key_event(IBus.KEY_BackSpace, BACKSPACE_KEYCODE, 0)
-            self.forward_key_event(IBus.KEY_BackSpace, BACKSPACE_KEYCODE, RELEASE_MASK)
+        self._replace_via_backspace(count, text)
+
+    def _on_delete_verify_timeout(self) -> bool:
+        self._verify_id = 0
+        pending = self._pending_delete
+        if pending is None:
+            return False
+        self._pending_delete = None
+        commit_text, count, _orig_text, _orig_cursor = pending
+        # Note: libibus locally clears its engine-side surrounding cache inside
+        # delete_surrounding_text(), so we rely strictly on a real client-pushed
+        # do_set_surrounding_text() signal. If none arrived within 35 ms on a client
+        # that actively pushes SetSurroundingText, it silently ignored the delete.
+        self._delete_surrounding_broken = True
+        if _DEBUG_ENABLED:
+            trace("delete_fallback_backspace", count=count, text=commit_text)
+        self._replace_via_backspace(count, commit_text)
+        return False
+
+    def _replace_via_backspace(self, count: int, text: str) -> None:
+        n = max(1, count)
+        # Prefer compositor-level BackSpace via GNOME Shell's Clutter.VirtualInputDevice:
+        # unlike IBus forward_key_event (ignored by WebKit2GTK and GTK4), a real compositor
+        # BackSpace works universally across all Wayland and XWayland apps without touching clipboard.
+        res = self._dbus_call("SendBackspace", GLib.Variant("(i)", (n,)))
+        if res is None:
+            for _ in range(n):
+                self.forward_key_event(IBus.KEY_BackSpace, BACKSPACE_KEYCODE, 0)
+                self.forward_key_event(IBus.KEY_BackSpace, BACKSPACE_KEYCODE, RELEASE_MASK)
         self._remove_source("_commit_id")
         self._commit_id = GLib.timeout_add(self._terminal_commit_delay_ms, self._commit_delayed, text)
 
@@ -600,8 +692,8 @@ class AccentHoldPlusEngine(IBus.Engine):
         self.commit_text(IBus.Text.new_from_string(text))
         return False
 
-    def _cancel(self, commit_preedit: bool = True) -> None:
-        self._run(self._machine.cancel(commit_preedit=commit_preedit))
+    def _cancel(self) -> None:
+        self._run(self._machine.cancel())
         self._remove_source("_commit_id")
 
     def _remove_source(self, attr: str) -> None:
@@ -609,6 +701,38 @@ class AccentHoldPlusEngine(IBus.Engine):
         if sid:
             GLib.source_remove(sid)
             setattr(self, attr, 0)
+
+
+def _sync_x11_bus_file() -> None:
+    """Atomically mirror GNOME Wayland's IBus bus file to X11/XWayland clients."""
+    wl = os.environ.get("WAYLAND_DISPLAY", "").strip()
+    if not wl:
+        return
+    disp = os.environ.get("DISPLAY", "").strip().removeprefix("unix:")
+    x_num = disp[1:].split(".", 1)[0] if disp.startswith(":") else ("0" if os.path.exists("/tmp/.X11-unix/X0") else "")
+    if not x_num.isdigit():
+        return
+    try:
+        mid = IBus.get_local_machine_id() or ""
+    except Exception:
+        return
+    bus_dir = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ibus", "bus")
+    wl_path, x11_path = os.path.join(bus_dir, f"{mid}-unix-{wl}"), os.path.join(bus_dir, f"{mid}-unix-{x_num}")
+    marker = "# accent-hold-plus-x11-bridge\n"
+    if not mid or not os.path.exists(wl_path):
+        return
+    try:
+        bridged = marker + open(wl_path, encoding="utf-8").read()
+        if not os.path.islink(x11_path) and os.path.exists(x11_path):
+            existing = open(x11_path, encoding="utf-8").read()
+            if not existing.startswith(marker) or existing == bridged:
+                return
+        tmp = f"{x11_path}.tmp.{os.getpid()}"
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(bridged)
+        os.replace(tmp, x11_path)
+    except OSError:
+        pass
 
 
 def main() -> None:
@@ -624,6 +748,7 @@ def main() -> None:
     if not bus.is_connected():
         log("cannot connect to IBus")
         sys.exit(1)
+    _sync_x11_bus_file()
 
     loop = GLib.MainLoop()
     signal.signal(signal.SIGTERM, lambda *_: loop.quit())

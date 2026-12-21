@@ -43,10 +43,16 @@
       <description>How long in milliseconds a key must be held before the variant popup opens (used in hold and hold-or-space modes).</description>
     </key>
     <key name="space-min-hold-ms" type="i">
-      <default>90</default>
-      <range min="0" max="300"/>
-      <summary>Trigger rollover guard (ms)</summary>
+      <default>180</default>
+      <range min="0" max="5000"/>
+      <summary>Trigger rollover guard minimum (ms)</summary>
       <description>Minimum hold (ms) before Space or Arrow triggers the popup in PowerToys-style modes, preventing fast-typing misfires.</description>
+    </key>
+    <key name="space-max-hold-ms" type="i">
+      <default>480</default>
+      <range min="0" max="5000"/>
+      <summary>Trigger rollover guard maximum (ms)</summary>
+      <description>Maximum hold (ms) during which Space or Arrow can trigger the popup (0 disables the upper limit).</description>
     </key>
     <key name="space-when-open" type="s">
       <choices>
@@ -82,6 +88,16 @@
       <default>true</default>
       <summary>Wrap navigation at ends</summary>
       <description>Moving past the last variant wraps to the first (and vice versa) instead of stopping.</description>
+    </key>
+    <key name="sort-by-recent" type="b">
+      <default>false</default>
+      <summary>Recently used first</summary>
+      <description>Move the most recently picked variant to the front of each letter's list.</description>
+    </key>
+    <key name="recent-picks" type="s">
+      <default>'{}'</default>
+      <summary>Recent pick history (JSON)</summary>
+      <description>Per-key list of recently picked variants used when sort-by-recent is enabled.</description>
     </key>
     <key name="delay-ms" type="i">
       <default>0</default>

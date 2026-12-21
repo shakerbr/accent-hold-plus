@@ -1,11 +1,13 @@
 // Pure-GJS unit tests for Accent Hold Plus (run with: gjs -m tests/run.js).
 import {
     HoldMachine, makeKey, surroundingRun, deletableCount,
-    snapshotSurrounding, planReplacement,
+    snapshotSurrounding, planReplacement, installKeyFilter,
     normalizePageSize, effectivePageSize,
 } from '../holdMachine.js';
-import {monitorAt, clampToMonitor, cursorRectUsable, anchorPoint, computePopupPosition} from '../placement.js';
-import {installKeyFilter} from '../imPatch.js';
+import {
+    monitorAt, clampToMonitor, cursorRectUsable, anchorPoint, computePopupPosition,
+    resolvePopupClasses, popupInlineStyle, resolveIsDark,
+} from '../popupUtils.js';
 import {
     CHARACTER_SETS,
     CHARACTER_SET_BY_ID,
@@ -18,7 +20,6 @@ import {
 } from '../characterSets.js';
 import {describeText, displayChipText} from '../unicodeNames.js';
 import {MODES, play} from '../demoScript.js';
-import {resolvePopupClasses, popupInlineStyle, resolveIsDark} from '../popupStyle.js';
 
 let passed = 0;
 let failed = 0;
@@ -348,6 +349,35 @@ test('planReplacement handles normal, autocomplete, stale, manual selection, and
     // Arabic RTL normal & autocomplete
     assertEq(planReplacement(snap('مرحبا', 5), snap('مرحباا', 6), 'ا'), {strategy: 'delete_surrounding', count: 1}, 'ar normal');
     assertEq(planReplacement(snap('', 0), snap('محمد', 1, 4), 'م'), {strategy: 'backspace', count: 2}, 'ar auto');
+});
+
+test('rollover guard window triggers only between min and max ms', () => {
+    const m = new HoldMachine(() => ({e: ['é', 'è']}), {
+        activationMode: () => 'space',
+        spaceMinHoldMs: () => 100,
+        spaceMaxHoldMs: () => 500,
+    });
+    // Below min (50 ms) -> does not open
+    m.key(makeKey({char: 'e', keycode: 18, name: 'e'}), 1000);
+    let r = m.key(makeKey({char: ' ', keycode: 57, name: 'space'}), 1050);
+    assert(!r.consumed && m.state === 'idle', 'below min blocked');
+
+    // Above max (600 ms) -> does not open
+    m.key(makeKey({char: 'e', keycode: 18, name: 'e'}), 2000);
+    r = m.key(makeKey({char: ' ', keycode: 57, name: 'space'}), 2600);
+    assert(!r.consumed && m.state === 'idle', 'above max blocked');
+
+    // Inside window (250 ms) -> opens cleanly
+    m.key(makeKey({char: 'e', keycode: 18, name: 'e'}), 3000);
+    r = m.key(makeKey({char: ' ', keycode: 57, name: 'space'}), 3250);
+    assert(r.consumed && m.state === 'open', 'inside window opens');
+});
+
+test('compileCharacterTable promotes recentPicks to front without leaking disabled variants', () => {
+    const tbl = compileCharacterTable(['German'], {}, {recentPicks: {a: ['ä', '✕'], o: ['ö']}});
+    assertEq(tbl.a[0], 'ä', 'ä promoted to front');
+    assert(!tbl.a.includes('✕'), 'disabled/unknown variant not injected');
+    assertEq(tbl.o[0], 'ö', 'ö promoted to front');
 });
 
 print(`\nResults: ${passed} passed, ${failed} failed`);

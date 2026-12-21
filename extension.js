@@ -1,16 +1,46 @@
 import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {AccentPicker} from './accentPicker.js';
 import {PressHold} from './pressHold.js';
-import {addIndicator} from './panelIndicator.js';
-import {DbusBridge} from './dbusBridge.js';
-import {IbusRedirect} from './ibusRedirect.js';
+import {DbusBridge, IbusRedirect} from './dbusBridge.js';
 import {compileCharacterTable, parseTable} from './characterSets.js';
 
 const SHORTCUT_KEY = 'accent-hold-plus-shortcut';
+
+const AccentHoldPlusIndicator = GObject.registerClass(
+class AccentHoldPlusIndicator extends PanelMenu.Button {
+    _init(settings, iconPath, openPreferences, openPicker) {
+        super._init(0.0, _('Accent Hold Plus'));
+        this._settings = settings;
+        this.add_child(new St.Icon({gicon: Gio.icon_new_for_string(iconPath), style_class: 'system-status-icon'}));
+
+        this._toggle = new PopupMenu.PopupSwitchMenuItem(_('Enabled'), !settings.get_boolean('paused'));
+        this._toggle.connectObject('toggled', (_i, state) => {
+            if (settings.get_boolean('paused') === state)
+                settings.set_boolean('paused', !state);
+        }, this);
+        this.menu.addMenuItem(this._toggle);
+        this.menu.addAction(_('Open Picker…'), () => openPicker?.());
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addAction(_('Preferences'), () => openPreferences());
+        this.menu.addAction(_('Hide this icon'), () => settings.set_boolean('show-indicator', false));
+        settings.connectObject('changed::paused', () => this._toggle.setToggleState(!settings.get_boolean('paused')), this);
+    }
+
+    destroy() {
+        this._settings?.disconnectObject(this);
+        this._settings = null;
+        this._toggle = null;
+        super.destroy();
+    }
+});
 
 export default class AccentHoldPlusExtension extends Extension {
     enable() {
@@ -78,6 +108,8 @@ export default class AccentHoldPlusExtension extends Extension {
             'changed::custom-accents', reloadTable,
             'changed::custom-first', reloadTable,
             'changed::override-table-only', reloadTable,
+            'changed::sort-by-recent', reloadTable,
+            'changed::recent-picks', reloadTable,
             'changed::show-indicator', toggleIndicator,
             this);
     }
@@ -113,15 +145,13 @@ export default class AccentHoldPlusExtension extends Extension {
     _addIndicator() {
         if (this._indicator)
             return;
-        const iconPath = `${this.path}/icons/accent-hold-plus-symbolic.svg`;
-        this._indicator = addIndicator(
-            this.uuid,
+        this._indicator = new AccentHoldPlusIndicator(
             this._settings,
-            iconPath,
+            `${this.path}/icons/accent-hold-plus-symbolic.svg`,
             () => this.openPreferences(),
             () => this._picker?.start(),
-            _,
         );
+        Main.panel.addToStatusArea(this.uuid, this._indicator);
     }
 
     _removeIndicator() {
@@ -169,9 +199,13 @@ export default class AccentHoldPlusExtension extends Extension {
         } else if (parsed !== null) {
             this._tableWarned = false;
         }
+        const recentPicks = this._settings.get_boolean('sort-by-recent')
+            ? (parseTable(this._settings.get_string('recent-picks')) ?? {})
+            : null;
         return compileCharacterTable(enabledSets, parsed ?? {}, {
             customFirst: this._settings.get_boolean('custom-first'),
             overrideOnly: this._settings.get_boolean('override-table-only'),
+            recentPicks,
         });
     }
 }

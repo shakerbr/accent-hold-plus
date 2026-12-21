@@ -1,18 +1,18 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {monitorAt, computePopupPosition} from './placement.js';
-import {fillChip} from './chipContent.js';
-import {describeText} from './unicodeNames.js';
-import {effectivePageSize, MAX_DIGIT_LABELS} from './holdMachine.js';
 import {
+    monitorAt,
+    computePopupPosition,
     resolveAccentColor,
     resolveIsDark,
     resolvePopupClasses,
     popupInlineStyle,
     selectedChipStyle,
     normalChipStyle,
-} from './popupStyle.js';
+} from './popupUtils.js';
+import {describeText, displayChipText} from './unicodeNames.js';
+import {effectivePageSize, MAX_DIGIT_LABELS} from './holdMachine.js';
 
 const MAX_CHIPS_PER_ROW = 10;
 
@@ -25,6 +25,27 @@ function makeBox(styleClass, vertical = false) {
             props.vertical = true;
     }
     return new St.BoxLayout(props);
+}
+
+function fillChip(chip, {showNumbers = true, below = true, number = 0, text = '', fontSize = 19} = {}) {
+    const size = Math.max(14, Math.min(28, Number(fontSize) || 19));
+    const shown = displayChipText(text);
+    if (!showNumbers || number <= 0) {
+        chip.add_style_class_name('ahp-chip-plain');
+        chip.label = shown;
+        return;
+    }
+    if (!below) {
+        chip.add_style_class_name('ahp-chip-inline');
+        chip.label = `${number} ${shown}`;
+        return;
+    }
+    chip.add_style_class_name('ahp-chip-below');
+    const box = makeBox('', true);
+    box.x_align = Clutter.ActorAlign.CENTER;
+    box.add_child(new St.Label({text: shown, style_class: 'ahp-chip-char', style: `font-size: ${size}px;`, x_align: Clutter.ActorAlign.CENTER}));
+    box.add_child(new St.Label({text: String(number), style_class: 'ahp-chip-number', style: `font-size: ${Math.max(10, Math.round(size * 0.56))}px;`, x_align: Clutter.ActorAlign.CENTER}));
+    chip.set_child(box);
 }
 
 // Flat St.BoxLayout root added to uiGroup ONLY after all chips/labels/controls are built,

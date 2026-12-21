@@ -2,8 +2,7 @@ UUID = accent-hold-plus@shakerbr
 BUNDLE = $(UUID).shell-extension.zip
 
 JS_FILES = extension.js pressHold.js holdMachine.js accentPicker.js popupView.js \
-           popupStyle.js chipContent.js imPatch.js pasteInsert.js placement.js \
-           panelIndicator.js dbusBridge.js ibusRedirect.js characterSets.js \
+           popupUtils.js pasteInsert.js dbusBridge.js characterSets.js \
            unicodeNames.js prefs.js demo.js demoScript.js
 
 .PHONY: all check test schemas pack install uninstall clean
@@ -28,14 +27,9 @@ pack: schemas
 		--extra-source=holdMachine.js \
 		--extra-source=accentPicker.js \
 		--extra-source=popupView.js \
-		--extra-source=popupStyle.js \
-		--extra-source=chipContent.js \
-		--extra-source=imPatch.js \
+		--extra-source=popupUtils.js \
 		--extra-source=pasteInsert.js \
-		--extra-source=placement.js \
-		--extra-source=panelIndicator.js \
 		--extra-source=dbusBridge.js \
-		--extra-source=ibusRedirect.js \
 		--extra-source=characterSets.js \
 		--extra-source=unicodeNames.js \
 		--extra-source=demo.js \

@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Mtk from 'gi://Mtk';
@@ -6,7 +7,9 @@ import * as KeyboardStatus from 'resource:///org/gnome/shell/ui/status/keyboard.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PopupView} from './popupView.js';
 import {isLayoutAllowed, isWindowExcluded} from './pressHold.js';
-import {cursorRectUsable} from './placement.js';
+import {cursorRectUsable} from './popupUtils.js';
+
+export const UNIVERSAL_ENGINE = 'accent-hold-plus:universal';
 
 const IFACE_XML = `
 <node>
@@ -32,6 +35,9 @@ const IFACE_XML = `
     <method name="IsLayoutAllowed">
       <arg type="s" direction="in" name="layoutId"/>
       <arg type="b" direction="out" name="allowed"/>
+    </method>
+    <method name="SendBackspace">
+      <arg type="i" direction="in" name="count"/>
     </method>
     <signal name="Picked">
       <arg type="i" name="index"/>
@@ -60,6 +66,7 @@ export class DbusBridge {
         this._timeoutId = 0;
         this._lastAnchor = {};
         this._dbus = null;
+        this._virtualKbd = null;
         this._mgr = IBusManager.getIBusManager();
         this._panelService = null;
         this._panelCursorRect = null;
@@ -81,7 +88,7 @@ export class DbusBridge {
             if (ready)
                 this._attachPanelService();
             else
-                this._detachPanelService();
+                this._detachPanelService(true);
         }, this);
         global.display.connectObject('notify::focus-window', () => {
             this._panelCursorRect = null;
@@ -151,8 +158,8 @@ export class DbusBridge {
         }
     }
 
-    _detachPanelService() {
-        if (this._panelService) {
+    _detachPanelService(alreadyDisposed = false) {
+        if (this._panelService && !alreadyDisposed) {
             try {
                 this._panelService.disconnectObject(this);
             } catch {
@@ -160,6 +167,8 @@ export class DbusBridge {
             }
         }
         this._panelService = null;
+        this._panelCursorRect = null;
+        this._lastRawCursorKey = '';
     }
 
     getCaretRect() {
@@ -267,6 +276,20 @@ export class DbusBridge {
         return isLayoutAllowed(this._layoutMode, this._layouts, {type: 'xkb', id: layoutId, xkbId: layoutId});
     }
 
+    SendBackspace(count) {
+        const n = Math.max(1, Math.min(8, Number(count) || 1));
+        if (!this._virtualKbd) {
+            const seat = global.stage.context.get_backend().get_default_seat();
+            this._virtualKbd = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        }
+        const baseTime = GLib.get_monotonic_time();
+        const {PRESSED, RELEASED} = Clutter.KeyState;
+        for (let i = 0; i < n; i++) {
+            this._virtualKbd.notify_keyval(baseTime + i * 2000, Clutter.KEY_BackSpace, PRESSED);
+            this._virtualKbd.notify_keyval(baseTime + i * 2000 + 1000, Clutter.KEY_BackSpace, RELEASED);
+        }
+    }
+
     _removeTimeout() {
         if (this._timeoutId) {
             GLib.source_remove(this._timeoutId);
@@ -293,7 +316,128 @@ export class DbusBridge {
             this._dbus = null;
         }
         this._popupView = null;
+        this._virtualKbd = null;
         this._settings = null;
         this._interfaceSettings = null;
+    }
+}
+
+// Transparently redirects any allowed GNOME 'xkb:*' source to accent-hold-plus:universal
+// while leaving org.gnome.desktop.input-sources 100% native (zero hardcoded languages).
+export class IbusRedirect {
+    constructor(settings, onContextChanged = null) {
+        this._settings = settings;
+        this._onContextChanged = onContextChanged;
+        this._mgr = IBusManager.getIBusManager();
+        this._origSetEngine = null;
+        this._hadOwnSetEngine = false;
+        this._lastRequested = null;
+        this._activeRedirect = false;
+        this._activeLayoutKey = null;
+        this._inFlight = null;
+        this._inFlightTarget = null;
+        this._pendingTarget = null;
+
+        this._hadOwnSetEngine = Object.prototype.hasOwnProperty.call(this._mgr, 'setEngine');
+        this._origSetEngine = this._mgr.setEngine;
+        this._mgr.setEngine = async id => this._routeEngine(id);
+
+        this._mgr.connectObject('ready', (_m, ready) => { if (ready) this.syncCurrentSource(); }, this);
+        this._settings.connectObject(
+            'changed::press-and-hold', () => this.syncCurrentSource(),
+            'changed::paused', () => this.syncCurrentSource(),
+            'changed::layout-mode', () => this.syncCurrentSource(),
+            'changed::layouts', () => this.syncCurrentSource(),
+            this);
+        this.syncCurrentSource();
+    }
+
+    _routeEngine(id) {
+        const {target, layoutKey, redirected} = this._resolveTarget(id);
+        this._lastRequested = id;
+        this._activeRedirect = redirected;
+        this._activeLayoutKey = redirected ? layoutKey : null;
+        this._onContextChanged?.(redirected);
+        return this._applySerialized(target);
+    }
+
+    async _applySerialized(target) {
+        if (!this._origSetEngine || !target)
+            return;
+        if (this._inFlight) {
+            if (this._inFlightTarget !== target || this._pendingTarget)
+                this._pendingTarget = target;
+            return this._inFlight;
+        }
+        if (this._mgr?._currentEngineName === target)
+            return;
+        this._inFlightTarget = target;
+        this._inFlight = Promise.resolve(this._origSetEngine.call(this._mgr, target))
+            .catch(() => {})
+            .finally(() => {
+                this._inFlight = null;
+                this._inFlightTarget = null;
+                const next = this._pendingTarget;
+                this._pendingTarget = null;
+                if (next && this._origSetEngine && this._mgr?._currentEngineName !== next)
+                    this._applySerialized(next);
+            });
+        return this._inFlight;
+    }
+
+    _resolveTarget(engineId) {
+        if (!this._settings || !engineId?.startsWith('xkb:') ||
+            !this._settings.get_boolean('press-and-hold') || this._settings.get_boolean('paused'))
+            return {target: engineId, layoutKey: null, redirected: false};
+        const [, name = '', variant = ''] = engineId.split(':');
+        const layoutKey = name ? (variant ? `${name}+${variant}` : name) : null;
+        if (!layoutKey || !isLayoutAllowed(
+            this._settings.get_string('layout-mode'), this._settings.get_strv('layouts'),
+            {type: 'xkb', id: layoutKey, xkbId: layoutKey},
+        ) || !this._mgr.getEngineDesc(UNIVERSAL_ENGINE))
+            return {target: engineId, layoutKey, redirected: false};
+        return {target: UNIVERSAL_ENGINE, layoutKey, redirected: true};
+    }
+
+    isActiveFor(source) {
+        const cur = this._mgr?._currentEngineName;
+        return Boolean(
+            source?.type === 'xkb' && this._activeRedirect &&
+            this._activeLayoutKey === source.id && (!cur || cur === UNIVERSAL_ENGINE),
+        );
+    }
+
+    syncCurrentSource() {
+        const mgr = KeyboardStatus.getInputSourceManager();
+        const src = mgr.currentSource;
+        let nativeId = this._lastRequested;
+        if (src?.type === 'ibus') {
+            nativeId = src.id;
+        } else if (src?.type === 'xkb') {
+            const [name, variant = ''] = src.id.split('+');
+            const lang = mgr._xkbInfo?.get_languages_for_layout?.(src.id)?.[0] ?? 'eng';
+            nativeId = `xkb:${name}:${variant}:${lang}`;
+        }
+        if (nativeId && this._origSetEngine)
+            this._routeEngine(nativeId);
+    }
+
+    destroy() {
+        this._settings?.disconnectObject(this);
+        this._mgr?.disconnectObject(this);
+        this._pendingTarget = this._inFlight = this._inFlightTarget = null;
+        const orig = this._origSetEngine;
+        const restoreId = this._activeRedirect ? this._lastRequested : null;
+        if (orig) {
+            if (this._hadOwnSetEngine)
+                this._mgr.setEngine = orig;
+            else
+                delete this._mgr.setEngine;
+            this._origSetEngine = null;
+            if (restoreId)
+                Promise.resolve(orig.call(this._mgr, restoreId)).catch(() => {});
+        }
+        this._activeRedirect = false;
+        this._activeLayoutKey = this._lastRequested = this._onContextChanged = this._settings = this._mgr = null;
     }
 }

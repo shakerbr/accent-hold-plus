@@ -3,8 +3,8 @@ import GLib from 'gi://GLib';
 import IBus from 'gi://IBus';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as KeyboardStatus from 'resource:///org/gnome/shell/ui/status/keyboard.js';
-import {HoldMachine, IDLE, SHORTCUT_MASK, describeKey, snapshotSurrounding, planReplacement} from './holdMachine.js';
-import {installKeyFilter} from './imPatch.js';
+import {HoldMachine, IDLE, SHORTCUT_MASK, describeKey, snapshotSurrounding, planReplacement, installKeyFilter} from './holdMachine.js';
+import {recordRecentPick} from './characterSets.js';
 import {PopupView} from './popupView.js';
 
 const BACKSPACE_EVCODE = 14;
@@ -54,6 +54,7 @@ export class PressHold {
         this._interfaceSettings = interfaceSettings;
         this._getTable = getTable;
         this._ = gettext || (s => s);
+        this._getTable = getTable;
         this._isIbusRedirectActive = isIbusRedirectActive;
         this._focusExcluded = false;
         this._machine = new HoldMachine(getTable, {
@@ -61,6 +62,7 @@ export class PressHold {
             pickMode: () => this._pickMode,
             spaceWhenOpen: () => this._spaceWhenOpen,
             spaceMinHoldMs: () => this._spaceMinHoldMs,
+            spaceMaxHoldMs: () => this._spaceMaxHoldMs,
             shiftCaseToggle: () => this._shiftCaseToggle,
             useNumberKeys: () => this._useNumberKeys,
             wrapNavigation: () => this._wrapNavigation,
@@ -84,6 +86,7 @@ export class PressHold {
             'changed::pick-mode', () => this._readSettings(),
             'changed::space-when-open', () => this._readSettings(),
             'changed::space-min-hold-ms', () => this._readSettings(),
+            'changed::space-max-hold-ms', () => this._readSettings(),
             'changed::shift-case-toggle', () => this._readSettings(),
             'changed::use-number-keys', () => this._readSettings(),
             'changed::wrap-navigation', () => this._readSettings(),
@@ -124,6 +127,7 @@ export class PressHold {
         this._pickMode = this._settings.get_string('pick-mode');
         this._spaceWhenOpen = this._settings.get_string('space-when-open');
         this._spaceMinHoldMs = this._settings.get_int('space-min-hold-ms');
+        this._spaceMaxHoldMs = this._settings.get_int('space-max-hold-ms');
         this._shiftCaseToggle = this._settings.get_boolean('shift-case-toggle');
         this._useNumberKeys = this._settings.get_boolean('use-number-keys');
         this._wrapNavigation = this._settings.get_boolean('wrap-navigation');
@@ -271,6 +275,7 @@ export class PressHold {
     }
 
     _replace(base, text) {
+        recordRecentPick(this._settings, this._getTable(), base, text);
         const im = Main.inputMethod;
         const window = this._armWindow;
         const before = this._armSnapshot;

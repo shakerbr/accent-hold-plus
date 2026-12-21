@@ -46,6 +46,15 @@ if ibus list-engine 2>/dev/null | grep -q 'accent-hold-plus:'; then
     ibus engine accent-hold-plus:universal >/dev/null 2>&1 || true
     echo "Active IBus engine: $(ibus engine 2>/dev/null || echo unknown)"
   fi
+  # Restarting ibus-daemon terminates ibus-x11 (started once by Xwayland-session.d);
+  # bring it back detached so XIM clients (xterm, Tk, Java/Swing, Wine) keep working too.
+  if [[ -n "${DISPLAY:-}" && -x /usr/libexec/ibus-x11 ]] && ! pgrep -u "$USER" -x ibus-x11 >/dev/null 2>&1; then
+    if command -v systemd-run >/dev/null 2>&1; then
+      systemd-run --user --quiet --collect --no-block /usr/libexec/ibus-x11 >/dev/null 2>&1 || true
+    else
+      setsid -f /usr/libexec/ibus-x11 >/dev/null 2>&1 </dev/null || true
+    fi
+  fi
 else
   echo "WARNING: IBus does not list accent-hold-plus yet; log out and back in once." >&2
 fi
