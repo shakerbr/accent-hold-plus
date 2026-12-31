@@ -23,8 +23,8 @@ import {
 } from './characterSets.js';
 import {describeText} from './unicodeNames.js';
 import {usesHoldTimer, usesSpaceTrigger, usesArrowTrigger} from './holdMachine.js';
-import {resolveAccentColor, resolveIsDark} from './popupUtils.js';
-import {buildPickGroup} from './demo.js';
+import {resolveAccentColor, resolveIsDark, roundedRect} from './popupUtils.js';
+import {buildPickGroup, createTextRenderer} from './demo.js';
 
 const SHORTCUT_KEY = 'accent-hold-plus-shortcut';
 
@@ -52,16 +52,6 @@ function shortcutAcceptable(keyval, mods) {
     if (strong !== 0)
         return true;
     return keyval >= Gdk.KEY_F1 && keyval <= Gdk.KEY_F35;
-}
-
-function roundedRect(cr, x, y, w, h, r) {
-    r = Math.max(0, Math.min(r, w / 2, h / 2));
-    cr.newSubPath();
-    cr.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
-    cr.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
-    cr.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
-    cr.arc(x + r, y + r, r, Math.PI, 1.5 * Math.PI);
-    cr.closePath();
 }
 
 function clearListBox(box) {
@@ -1229,15 +1219,7 @@ export default class AccentHoldPlusPreferences extends ExtensionPreferences {
 
     _buildPopupPreview(settings, interfaceSettings) {
         const area = new Gtk.DrawingArea({content_width: 520, content_height: 112, hexpand: true});
-        const drawText = (str, size, weight = Pango.Weight.NORMAL) => {
-            const layout = area.create_pango_layout(str);
-            const font = area.get_pango_context().get_font_description().copy();
-            font.set_absolute_size(size * Pango.SCALE);
-            font.set_weight(weight);
-            layout.set_font_description(font);
-            const [, logical] = layout.get_pixel_extents();
-            return {layout, width: logical.width, height: logical.height};
-        };
+        const drawText = createTextRenderer(area);
 
         area.set_draw_func((_a, cr, width, height) => {
             const themeMode = settings.get_string('theme-mode');

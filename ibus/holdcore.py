@@ -1,5 +1,6 @@
 """Pure-Python state machine matching holdMachine.js for the Accent Hold Plus IBus engine."""
 
+import json
 from dataclasses import dataclass
 from typing import Callable
 
@@ -152,6 +153,77 @@ def deletable_count(before: int, now: int) -> int:
     if before < 0:
         return 1
     return now - before if now > before else 0
+
+
+def parse_custom_table(raw: str) -> dict[str, list[str]]:
+    if not raw or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for k, vals in data.items():
+        if isinstance(k, str) and k and isinstance(vals, list) and all(isinstance(v, str) and v for v in vals):
+            out[k] = list(vals)
+    return out
+
+
+def _merge_into(out: dict[str, list[str]], seen_map: dict[str, set[str]], extra: dict[str, list[str]]) -> None:
+    for k, vals in extra.items():
+        bucket = out.get(k)
+        if bucket is None:
+            dedup = list(dict.fromkeys(vals))
+            out[k] = dedup
+            seen_map[k] = set(dedup)
+        else:
+            seen = seen_map[k]
+            for v in vals:
+                if v not in seen:
+                    seen.add(v)
+                    bucket.append(v)
+
+
+def apply_recent_picks(table: dict[str, list[str]], recent_picks: dict | None) -> dict[str, list[str]]:
+    """Return a table with recently-used variants promoted, without mutating input."""
+    if not recent_picks:
+        return table
+    out = None
+    for k, recents in recent_picks.items():
+        lst = table.get(k)
+        if not lst or not recents:
+            continue
+        promoted = [v for v in dict.fromkeys(recents) if v in lst]
+        if not promoted:
+            continue
+        pset = set(promoted)
+        if out is None:
+            out = dict(table)
+        out[k] = promoted + [v for v in lst if v not in pset]
+    return table if out is None else out
+
+
+def compile_table(catalog, enabled_sets, custom_table, custom_first=True, override_only=False, recent_picks=None):
+    out: dict[str, list[str]] = {}
+    seen_map: dict[str, set[str]] = {}
+    if override_only:
+        _merge_into(out, seen_map, custom_table)
+    else:
+        if custom_first and custom_table:
+            _merge_into(out, seen_map, custom_table)
+        seen_sets = set()
+        for sid in enabled_sets:
+            if sid in seen_sets:
+                continue
+            seen_sets.add(sid)
+            entry = catalog.get(sid)
+            if entry is not None:
+                _merge_into(out, seen_map, entry)
+        if not custom_first and custom_table:
+            _merge_into(out, seen_map, custom_table)
+    return apply_recent_picks(out, recent_picks)
 
 
 @dataclass(slots=True)

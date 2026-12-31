@@ -60,7 +60,6 @@ const BUS_PATH = '/io/github/shakerbr/AccentHoldPlus';
 export class DbusBridge {
     constructor(settings, interfaceSettings, gettext) {
         this._settings = settings;
-        this._interfaceSettings = interfaceSettings;
         this._ = gettext || (s => s);
         this._popupView = new PopupView(settings, interfaceSettings, this._);
         this._timeoutId = 0;
@@ -71,7 +70,11 @@ export class DbusBridge {
         this._panelService = null;
         this._panelCursorRect = null;
         this._panelCursorWindow = null;
-        this._lastRawCursorKey = '';
+        this._lastCursorKind = '';
+        this._lastCursorX = 0;
+        this._lastCursorY = 0;
+        this._lastCursorW = 0;
+        this._lastCursorH = 0;
         this._excludedApps = this._settings.get_strv('excluded-apps');
         this._layoutMode = this._settings.get_string('layout-mode');
         this._layouts = this._settings.get_strv('layouts');
@@ -93,7 +96,7 @@ export class DbusBridge {
         global.display.connectObject('notify::focus-window', () => {
             this._panelCursorRect = null;
             this._panelCursorWindow = global.display.focus_window;
-            this._lastRawCursorKey = '';
+            this._lastCursorKind = '';
         }, this);
         this._attachPanelService();
         this._export();
@@ -115,10 +118,8 @@ export class DbusBridge {
             if (!x && !y && !w && !h)
                 return;
             const focusWindow = global.display.focus_window;
-            const rawKey = `a:${x},${y},${w},${h}`;
-            if (rawKey === this._lastRawCursorKey && focusWindow === this._panelCursorWindow)
+            if (this._sameCursor('a', x, y, w, h, focusWindow))
                 return;
-            this._lastRawCursorKey = rawKey;
             let rect = new Mtk.Rectangle({x, y, width: Math.max(0, w), height: Math.max(0, h)});
             if (!global.stage.key_focus && focusWindow?.protocol_to_stage_rect)
                 rect = focusWindow.protocol_to_stage_rect(rect);
@@ -132,10 +133,8 @@ export class DbusBridge {
                 const focusWindow = global.display.focus_window;
                 if (!focusWindow)
                     return;
-                const rawKey = `r:${x},${y},${w},${h}`;
-                if (rawKey === this._lastRawCursorKey && focusWindow === this._panelCursorWindow)
+                if (this._sameCursor('r', x, y, w, h, focusWindow))
                     return;
-                this._lastRawCursorKey = rawKey;
                 const windowActor = focusWindow.get_compositor_private?.();
                 if (!windowActor)
                     return;
@@ -158,6 +157,20 @@ export class DbusBridge {
         }
     }
 
+    // Compare cursor tuples without allocating a key string on every IBus cursor update.
+    _sameCursor(kind, x, y, w, h, focusWindow) {
+        if (kind === this._lastCursorKind && x === this._lastCursorX && y === this._lastCursorY &&
+            w === this._lastCursorW && h === this._lastCursorH &&
+            focusWindow === this._panelCursorWindow)
+            return true;
+        this._lastCursorKind = kind;
+        this._lastCursorX = x;
+        this._lastCursorY = y;
+        this._lastCursorW = w;
+        this._lastCursorH = h;
+        return false;
+    }
+
     _detachPanelService(alreadyDisposed = false) {
         if (this._panelService && !alreadyDisposed) {
             try {
@@ -168,7 +181,7 @@ export class DbusBridge {
         }
         this._panelService = null;
         this._panelCursorRect = null;
-        this._lastRawCursorKey = '';
+        this._lastCursorKind = '';
     }
 
     getCaretRect() {
@@ -306,6 +319,7 @@ export class DbusBridge {
         global.display.disconnectObject(this);
         this._panelCursorRect = null;
         this._panelCursorWindow = null;
+        this._lastCursorKind = '';
         this._mgr = null;
         if (this._dbus) {
             try {
@@ -318,7 +332,6 @@ export class DbusBridge {
         this._popupView = null;
         this._virtualKbd = null;
         this._settings = null;
-        this._interfaceSettings = null;
     }
 }
 

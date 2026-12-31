@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y libglib2.0-bin gjs zip
+        run: sudo apt-get update && sudo apt-get install -y libglib2.0-bin libibus-1.0-5 gjs zip
 
       - name: Validate GSettings schema
         run: glib-compile-schemas --strict --dry-run schemas/
@@ -30,8 +30,16 @@ jobs:
       - name: Validate Python syntax
         run: python3 -m py_compile ibus/engine.py ibus/holdcore.py ibus/test_holdcore.py
 
-      - name: Run IBus engine core tests
+      - name: Run IBus engine core tests (Python fallback)
         run: python3 ibus/test_holdcore.py
+
+      - name: Run Rust engine unit + Python differential tests
+        run: cargo test --manifest-path ibus/rust-engine/Cargo.toml
+
+      - name: Build stripped Rust IBus binary
+        run: |
+          cargo build --release --manifest-path ibus/rust-engine/Cargo.toml
+          ./ibus/rust-engine/target/release/accent-hold-plus-ibus --component
 
       - name: Build extension bundle
         run: |

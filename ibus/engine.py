@@ -15,7 +15,6 @@ import os
 import signal
 import sys
 import time
-from xml.sax.saxutils import escape
 
 import gi
 
@@ -31,6 +30,9 @@ from holdcore import (  # noqa: E402
     SHIFT_KEYS,
     HoldMachine,
     KeyEvent,
+    apply_recent_picks,
+    compile_table,
+    parse_custom_table,
     plan_replacement,
 )
 
@@ -49,6 +51,12 @@ BACKSPACE_KEYCODE = 14
 RELEASE_MASK = int(IBus.ModifierType.RELEASE_MASK)
 KEYPAD_DIGITS = {f"KP_{d}": d - 1 for d in range(1, 10)}
 TABLE_KEYS = frozenset(("enabled-sets", "custom-accents", "custom-first", "override-table-only", "sort-by-recent", "recent-picks"))
+CONFIG_KEYS = frozenset((
+    "press-and-hold", "paused", "activation-mode", "hold-ms", "space-min-hold-ms",
+    "space-max-hold-ms", "space-when-open", "pick-mode", "shift-case-toggle",
+    "use-number-keys", "wrap-navigation", "page-size", "terminal-commit-delay-ms",
+    "layout-mode", "layouts",
+))
 
 MODIFIER_KEYS = {
     "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
@@ -109,7 +117,10 @@ def load_settings():
     return None
 
 
-def load_character_sets() -> dict[str, dict[str, list[str]]]:
+def load_character_sets(needed: set[str] | frozenset[str] | None = None) -> dict[str, dict[str, list[str]]]:
+    """Load the character catalog. When `needed` is given, retain only those set ids."""
+    if needed is not None and not needed:
+        return {}
     marker = "export const CHARACTER_SETS = "
     for path in (
         os.path.join(_ext_dir(), "characterSets.js"),
@@ -128,74 +139,34 @@ def load_character_sets() -> dict[str, dict[str, list[str]]]:
             if end < 0:
                 continue
             items = json.loads(text[start:end])
-            return {item["id"]: item["table"] for item in items}
+            if needed is None:
+                return {item["id"]: item["table"] for item in items}
+            return {item["id"]: item["table"] for item in items if item["id"] in needed}
         except (OSError, json.JSONDecodeError) as e:
             log(f"failed loading characterSets.js: {e}")
     return {}
 
 
-def parse_custom_table(raw: str) -> dict[str, list[str]]:
-    if not raw or not raw.strip():
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    out: dict[str, list[str]] = {}
-    for k, vals in data.items():
-        if isinstance(k, str) and k and isinstance(vals, list) and all(isinstance(v, str) and v for v in vals):
-            out[k] = list(vals)
-    return out
+# Legacy keysyms (Latin-2/3/4, Greek, Cyrillic, Arabic, keypad, symbols) that map
+# to Unicode characters via IBus.keyval_to_unicode, built lazily once per process.
+_LEGACY_KEYVALS_BY_CHAR: dict[str, tuple[int, ...]] | None = None
 
 
-def _merge_into(out: dict[str, list[str]], seen_map: dict[str, set[str]], extra: dict[str, list[str]]) -> None:
-    for k, vals in extra.items():
-        bucket = out.get(k)
-        if bucket is None:
-            dedup = list(dict.fromkeys(vals))
-            out[k] = dedup
-            seen_map[k] = set(dedup)
-        else:
-            seen = seen_map[k]
-            for v in vals:
-                if v not in seen:
-                    seen.add(v)
-                    bucket.append(v)
-
-
-def compile_table(catalog, enabled_sets, custom_table, custom_first=True, override_only=False, recent_picks=None):
-    out: dict[str, list[str]] = {}
-    seen_map: dict[str, set[str]] = {}
-    if override_only:
-        _merge_into(out, seen_map, custom_table)
-    else:
-        if custom_first and custom_table:
-            _merge_into(out, seen_map, custom_table)
-        seen_sets = set()
-        for sid in enabled_sets:
-            if sid in seen_sets:
-                continue
-            seen_sets.add(sid)
-            entry = catalog.get(sid)
-            if entry is not None:
-                _merge_into(out, seen_map, entry)
-        if not custom_first and custom_table:
-            _merge_into(out, seen_map, custom_table)
-    if recent_picks:
-        for k, recents in recent_picks.items():
-            lst = out.get(k)
-            if not lst or not recents:
-                continue
-            promoted = [v for v in dict.fromkeys(recents) if v in lst]
-            if promoted:
-                pset = set(promoted)
-                out[k] = promoted + [v for v in lst if v not in pset]
-    return out
+def _legacy_keyvals_by_char() -> dict[str, tuple[int, ...]]:
+    global _LEGACY_KEYVALS_BY_CHAR
+    if _LEGACY_KEYVALS_BY_CHAR is None:
+        grouped: dict[str, list[int]] = {}
+        to_unicode = IBus.keyval_to_unicode
+        for kv in range(0x100, 0x10000):
+            ch = to_unicode(kv)
+            if isinstance(ch, str) and len(ch) == 1 and ord(ch[0]) >= 0x20:
+                grouped.setdefault(ch, []).append(kv)
+        _LEGACY_KEYVALS_BY_CHAR = {ch: tuple(vals) for ch, vals in grouped.items()}
+    return _LEGACY_KEYVALS_BY_CHAR
 
 
 def component_xml() -> str:
+    from xml.sax.saxutils import escape
     script = os.path.abspath(__file__)
     # Single layout-agnostic engine: GNOME/Mutter applies the real XKB keymap (us, ara, de, fr, any layout)
     # while ibusRedirect.js routes any allowed xkb:* source here with zero hardcoded language lists.
@@ -231,8 +202,13 @@ class AccentHoldPlusEngine(IBus.Engine):
     def __init__(self, bus, object_path, _engine_name):
         super().__init__(connection=bus.get_connection(), object_path=object_path)
         self._settings = load_settings()
-        self._catalog = load_character_sets()
+        self._catalog: dict[str, dict[str, list[str]]] = {}
+        self._catalog_sets: frozenset[str] = frozenset()
         self._table: dict[str, list[str]] = {}
+        self._base_table: dict[str, list[str]] | None = None
+        self._base_table_key: tuple | None = None
+        self._trigger_keyvals: frozenset[int] = frozenset()
+        self._trigger_keys: frozenset[str] = frozenset()
         self._opts: dict = {}
         self._char_cache: dict[int, str] = {}
         self._name_cache: dict[int, str] = {}
@@ -285,30 +261,52 @@ class AccentHoldPlusEngine(IBus.Engine):
         ]
 
     def _on_setting_changed(self, _settings, key: str) -> None:
-        self._reload_config(rebuild_table=(key in TABLE_KEYS))
+        if key in TABLE_KEYS:
+            self._reload_config(rebuild_table=True)
+        elif key in CONFIG_KEYS:
+            self._reload_config(rebuild_table=False)
 
     def _reload_config(self, rebuild_table: bool = True) -> None:
         if not self._settings:
+            self._catalog = {}
+            self._catalog_sets = frozenset()
             self._table = {}
+            self._base_table = None
+            self._base_table_key = None
+            self._trigger_keyvals = frozenset()
+            self._trigger_keys = frozenset()
             self._opts = {}
             self._active_fast = False
             return
         if rebuild_table:
-            enabled_sets = self._settings.get_strv("enabled-sets")
-            custom = parse_custom_table(self._settings.get_string("custom-accents"))
+            enabled_sets = tuple(self._settings.get_strv("enabled-sets"))
+            custom_raw = self._settings.get_string("custom-accents")
+            custom_first = self._settings.get_boolean("custom-first")
+            override_only = self._settings.get_boolean("override-table-only")
+            base_key = (enabled_sets, custom_raw, custom_first, override_only)
+            if base_key != self._base_table_key or self._base_table is None:
+                needed = frozenset() if override_only else frozenset(enabled_sets)
+                if needed != self._catalog_sets:
+                    self._catalog = load_character_sets(needed)
+                    self._catalog_sets = needed
+                self._base_table = compile_table(
+                    self._catalog,
+                    enabled_sets,
+                    parse_custom_table(custom_raw),
+                    custom_first=custom_first,
+                    override_only=override_only,
+                )
+                self._base_table_key = base_key
             recent = (
                 parse_custom_table(self._settings.get_string("recent-picks"))
                 if self._settings.get_boolean("sort-by-recent")
                 else None
             )
-            self._table = compile_table(
-                self._catalog,
-                enabled_sets,
-                custom,
-                custom_first=self._settings.get_boolean("custom-first"),
-                override_only=self._settings.get_boolean("override-table-only"),
-                recent_picks=recent,
-            )
+            self._table = apply_recent_picks(self._base_table, recent)
+            keys = frozenset(self._table)
+            if keys != self._trigger_keys:
+                self._trigger_keys = keys
+                self._trigger_keyvals = self._build_trigger_keyvals(self._table)
         self._enabled = self._settings.get_boolean("press-and-hold")
         self._paused = self._settings.get_boolean("paused")
         self._layout_mode = self._settings.get_string("layout-mode")
@@ -480,8 +478,14 @@ class AccentHoldPlusEngine(IBus.Engine):
         ch = self._char_cache.get(keyval)
         if ch is not None:
             return ch
-        cp = IBus.keyval_to_unicode(keyval)
-        ch = cp if isinstance(cp, str) else (chr(cp) if cp > 0 else "")
+        if 0x20 <= keyval <= 0x7e or 0xa0 <= keyval <= 0xff:
+            ch = chr(keyval)
+        elif 0x01000000 <= keyval <= 0x0110ffff:
+            cp = keyval - 0x01000000
+            ch = chr(cp) if cp > 0 and not (0xd800 <= cp <= 0xdfff) else ""
+        else:
+            cp = IBus.keyval_to_unicode(keyval)
+            ch = cp if isinstance(cp, str) else (chr(cp) if cp > 0 else "")
         if ch and ord(ch[0]) < 0x20:
             ch = ""
         if len(self._char_cache) < 512:
@@ -497,6 +501,29 @@ class AccentHoldPlusEngine(IBus.Engine):
             self._name_cache[keyval] = name
         return name
 
+    def _build_trigger_keyvals(self, table: dict[str, list[str]]) -> frozenset[int]:
+        """Precompute every keyval that maps to a currently-mapped table key."""
+        if not table:
+            return frozenset()
+        legacy = _legacy_keyvals_by_char()
+        trigger: set[int] = set()
+        for key in table:
+            if len(key) != 1:
+                continue
+            cp = ord(key)
+            candidates = [cp, 0x01000000 + cp]
+            extra = legacy.get(key)
+            if extra:
+                candidates.extend(extra)
+            if key.isascii():
+                named = IBus.keyval_from_name(key)
+                if named and named != 0xFFFFFF:
+                    candidates.append(named)
+            for kv in candidates:
+                if self._keyval_char(kv) == key:
+                    trigger.add(kv)
+        return frozenset(trigger)
+
     def do_process_key_event(self, keyval, keycode, state):
         if self._pending_delete is not None and not (state & RELEASE_MASK):
             self._remove_source("_verify_id")
@@ -506,17 +533,25 @@ class AccentHoldPlusEngine(IBus.Engine):
 
         machine = self._machine
         release = bool(state & RELEASE_MASK)
-        if release and machine.state == IDLE and not machine._swallowed:
-            return False
 
-        ch = self._keyval_char(keyval)
-        clean_state = state & ~RELEASE_MASK
-        shortcut = bool(clean_state & SHORTCUT_MASK)
-
-        # Ultra-fast idle pass-through: skip keyval_name, KeyEvent alloc, and clock
-        # for every unmapped key (Space, Enter, BackSpace, arrows, unmapped letters).
-        if machine.state == IDLE and not machine._swallowed and (shortcut or ch not in self._table):
-            return False
+        # Ultra-fast idle pass-through: one frozenset membership check exits for
+        # every non-trigger key with zero dict/char/name lookups.
+        if machine.state == IDLE and not machine._swallowed:
+            if keyval not in self._trigger_keyvals:
+                return False
+            if release:
+                return False
+            clean_state = state & ~RELEASE_MASK
+            shortcut = bool(clean_state & SHORTCUT_MASK)
+            if shortcut:
+                return False
+            ch = self._keyval_char(keyval)
+            if ch not in self._table:
+                return False
+        else:
+            clean_state = state & ~RELEASE_MASK
+            shortcut = bool(clean_state & SHORTCUT_MASK)
+            ch = self._keyval_char(keyval)
 
         name = self._keyval_name(keyval)
         ev = KeyEvent(

@@ -35,24 +35,32 @@ export function formatTable(table) {
     return lines.length ? `{\n${lines.join(',\n')}\n}` : '{}';
 }
 
-// Merge `extra` into `base` preserving order and deduplicating.
-export function mergeTables(base, extra) {
-    const out = {};
-    for (const key in base)
-        out[key] = base[key].slice();
-    for (const key in extra) {
-        const src = extra[key];
-        const dst = out[key];
-        if (!dst) {
-            out[key] = src.slice();
+// Apply recently-used ordering to a compiled table without mutating the input.
+// Returns the same object when nothing changed, otherwise a shallow copy with
+// only the promoted keys replaced.
+export function applyRecentPicks(table, recentPicks) {
+    if (!recentPicks || typeof recentPicks !== 'object')
+        return table;
+    let out = null;
+    for (const [k, recents] of Object.entries(recentPicks)) {
+        const list = table[k];
+        if (!list || !Array.isArray(recents) || recents.length === 0)
             continue;
+        const seen = new Set();
+        const promoted = [];
+        for (const v of recents) {
+            if (!seen.has(v) && list.includes(v)) {
+                seen.add(v);
+                promoted.push(v);
+            }
         }
-        for (let i = 0; i < src.length; i++) {
-            if (!dst.includes(src[i]))
-                dst.push(src[i]);
-        }
+        if (promoted.length === 0)
+            continue;
+        if (!out)
+            out = {...table};
+        out[k] = promoted.concat(list.filter(v => !seen.has(v)));
     }
-    return out;
+    return out || table;
 }
 
 // Compile the active lookup table from ordered enabledSets + optional custom JSON.
@@ -89,7 +97,7 @@ export function compileCharacterTable(enabledSets, customTable = {}, options = {
 
     if (overrideOnly) {
         appendTable(safeCustom);
-        return out;
+        return applyRecentPicks(out, recentPicks);
     }
     if (customFirst)
         appendTable(safeCustom);
@@ -107,21 +115,7 @@ export function compileCharacterTable(enabledSets, customTable = {}, options = {
     }
     if (!customFirst)
         appendTable(safeCustom);
-    if (recentPicks && typeof recentPicks === 'object') {
-        for (const [k, recents] of Object.entries(recentPicks)) {
-            const list = out[k];
-            if (!list || !Array.isArray(recents) || recents.length === 0)
-                continue;
-            const promoted = [];
-            for (const v of recents) {
-                if (list.includes(v) && !promoted.includes(v))
-                    promoted.push(v);
-            }
-            if (promoted.length > 0)
-                out[k] = promoted.concat(list.filter(v => !promoted.includes(v)));
-        }
-    }
-    return out;
+    return applyRecentPicks(out, recentPicks);
 }
 
 export function recordRecentPick(settings, table, base, variant) {
@@ -150,20 +144,59 @@ export function tableStats(enabledSets, table) {
     };
 }
 
+// Lower-cased per-set search index, built lazily on the first search.
+let SEARCH_INDEX = null;
+function searchIndex() {
+    if (SEARCH_INDEX)
+        return SEARCH_INDEX;
+    SEARCH_INDEX = CHARACTER_SETS.map(set => {
+        const variantsRaw = [];
+        for (const vals of Object.values(set.table))
+            for (let i = 0; i < vals.length; i++)
+                variantsRaw.push(vals[i]);
+        return {
+            set,
+            id: set.id.toLowerCase(),
+            name: set.name.toLowerCase(),
+            category: set.category,
+            rawText: variantsRaw.join('\u0000'),
+            lowerText: variantsRaw.map(v => v.toLowerCase()).join('\u0000'),
+            variantsRaw,
+        };
+    });
+    return SEARCH_INDEX;
+}
+
 // Filter CHARACTER_SETS by query (matches id, display name, category, or any sample char).
 export function searchCharacterSets(query) {
-    const q = (query ?? '').trim().toLowerCase();
-    if (!q)
+    const raw = (query ?? '').trim();
+    if (!raw)
         return CHARACTER_SETS;
-    return CHARACTER_SETS.filter(set => {
-        if (set.id.toLowerCase().includes(q) || set.name.toLowerCase().includes(q) || set.category.includes(q))
-            return true;
-        for (const vals of Object.values(set.table)) {
-            if (vals.some(v => v.toLowerCase().includes(q) || v.includes(query.trim())))
-                return true;
+    const q = raw.toLowerCase();
+    const useIndex = !raw.includes('\u0000');
+    const out = [];
+    for (const e of searchIndex()) {
+        if (e.id.includes(q) || e.name.includes(q) || e.category.includes(q)) {
+            out.push(e.set);
+            continue;
         }
-        return false;
-    });
+        let hit;
+        if (useIndex) {
+            hit = e.lowerText.includes(q) || e.rawText.includes(raw);
+        } else {
+            hit = false;
+            for (let i = 0; i < e.variantsRaw.length; i++) {
+                const v = e.variantsRaw[i];
+                if (v.toLowerCase().includes(q) || v.includes(raw)) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (hit)
+            out.push(e.set);
+    }
+    return out;
 }
 
 // Shareable preset file helpers (compatible with upstream Accent Hold).
@@ -193,22 +226,4 @@ export function parsePresetFile(text) {
     return table === null ? null : {name: '', table};
 }
 
-export function parseUserPresets(json) {
-    let data;
-    try {
-        data = JSON.parse(json);
-    } catch {
-        return {};
-    }
-    if (typeof data !== 'object' || data === null || Array.isArray(data))
-        return {};
-    const out = {};
-    for (const [name, table] of Object.entries(data)) {
-        if (name.trim() === '')
-            continue;
-        const ok = parseTable(JSON.stringify(table));
-        if (ok !== null)
-            out[name] = ok;
-    }
-    return out;
-}
+

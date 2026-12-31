@@ -54,13 +54,22 @@ export function describeKey(keyval, keycode, state, name, unicode) {
     let char = unicode;
     if (typeof char === 'number')
         char = char > 0 ? String.fromCodePoint(char) : '';
-    if (!char || /\p{C}/u.test(char))
+    if (!char) {
         char = '';
+    } else {
+        const c = char.length === 1 ? char.charCodeAt(0) : -1;
+        const printable = (c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff);
+        if (!printable && /\p{C}/u.test(char))
+            char = '';
+    }
     let keypadDigit = -1;
-    const kp = /^KP_([1-9])$/.exec(name);
-    if (kp)
-        keypadDigit = Number(kp[1]) - 1;
-    return makeKey({
+    if (name.length === 4 && name.charCodeAt(0) === 75 && name.charCodeAt(1) === 80 &&
+        name.charCodeAt(2) === 95) {
+        const d = name.charCodeAt(3) - 49;
+        if (d >= 0 && d <= 8)
+            keypadDigit = d;
+    }
+    return {
         keyval,
         keycode,
         state: state & ~RELEASE_MASK,
@@ -71,7 +80,7 @@ export function describeKey(keyval, keycode, state, name, unicode) {
         shiftKey: SHIFT_KEYS.has(name),
         name: NAV_KEYS.has(name) ? name : '',
         keypadDigit,
-    });
+    };
 }
 
 export function alternateCaseChar(ch) {
@@ -84,6 +93,72 @@ export function alternateCaseChar(ch) {
     return ch === lower ? upper : lower;
 }
 
+const SURROGATE_RE = /[\uD800-\uDFFF]/;
+
+// Map a code-point position (as reported by GNOME surrounding text) to its
+// UTF-16 index without materializing an Array.from(text) copy. Validates that
+// both cursor and anchor lie within the text; returns -1 when out of range.
+function codePointIndex(text, cursor, anchor) {
+    const pos = Math.min(cursor, anchor);
+    const maxPos = Math.max(cursor, anchor);
+    if (!Number.isInteger(pos) || !Number.isInteger(maxPos) || pos < 0)
+        return -1;
+    // Fast path: no surrogate pairs => code-point length === string length.
+    if (!SURROGATE_RE.test(text))
+        return maxPos <= text.length ? pos : -1;
+    const len = text.length;
+    let i = 0;
+    let units = 0;
+    let posUnit = pos === 0 ? 0 : -1;
+    while (units < maxPos && i < len) {
+        if (units === pos)
+            posUnit = i;
+        const c = text.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+            const c2 = text.charCodeAt(i + 1);
+            i += c2 >= 0xdc00 && c2 <= 0xdfff ? 2 : 1;
+        } else {
+            i++;
+        }
+        units++;
+    }
+    if (units < maxPos)
+        return -1;
+    return posUnit === -1 ? i : posUnit;
+}
+
+// Count consecutive `base` code points immediately before UTF-16 index `unit`.
+function trailingRun(text, unit, base) {
+    if (!base)
+        return 0;
+    const baseCp = base.codePointAt(0);
+    if (base.length !== (baseCp > 0xffff ? 2 : 1))
+        return 0;
+    let i = unit;
+    let n = 0;
+    if (base.length === 1 && (baseCp < 0xd800 || baseCp > 0xdfff)) {
+        while (i > 0 && text.charCodeAt(i - 1) === baseCp) {
+            n++;
+            i--;
+        }
+        return n;
+    }
+    while (i > 0) {
+        let prev = i - 1;
+        const c = text.charCodeAt(prev);
+        if (c >= 0xdc00 && c <= 0xdfff && prev > 0) {
+            const h = text.charCodeAt(prev - 1);
+            if (h >= 0xd800 && h <= 0xdbff)
+                prev--;
+        }
+        if (text.codePointAt(prev) !== baseCp)
+            break;
+        n++;
+        i = prev;
+    }
+    return n;
+}
+
 export function surroundingInfo(surrounding, base) {
     if (!Array.isArray(surrounding) || surrounding.length < 2)
         return {run: -1, hasSelection: false};
@@ -91,15 +166,12 @@ export function surroundingInfo(surrounding, base) {
     const anchor = surrounding.length >= 3 ? surrounding[2] : cursor;
     if (typeof text !== 'string' || typeof cursor !== 'number' || typeof anchor !== 'number')
         return {run: -1, hasSelection: false};
-    const chars = Array.from(text);
-    if (cursor < 0 || anchor < 0 || cursor > chars.length || anchor > chars.length)
+    if (cursor < 0 || anchor < 0)
         return {run: -1, hasSelection: false};
-    const hasSelection = cursor !== anchor;
-    const pos = Math.min(cursor, anchor);
-    let n = 0;
-    while (n < pos && chars[pos - 1 - n] === base)
-        n++;
-    return {run: n, hasSelection};
+    const unit = codePointIndex(text, cursor, anchor);
+    if (unit < 0)
+        return {run: -1, hasSelection: false};
+    return {run: trailingRun(text, unit, base), hasSelection: cursor !== anchor};
 }
 
 export function snapshotSurrounding(surrounding) {
@@ -152,13 +224,10 @@ export function surroundingRun(surrounding, base) {
     const anchor = surrounding.length >= 3 ? surrounding[2] : cursor;
     if (typeof text !== 'string' || typeof cursor !== 'number' || cursor !== anchor)
         return -1;
-    const chars = Array.from(text);
-    if (cursor < 0 || cursor > chars.length)
+    const unit = codePointIndex(text, cursor, cursor);
+    if (unit < 0)
         return -1;
-    let n = 0;
-    while (n < cursor && chars[cursor - 1 - n] === base)
-        n++;
-    return n;
+    return trailingRun(text, unit, base);
 }
 
 export function deletableCount(before, now) {
@@ -551,13 +620,18 @@ export function installKeyFilter(proto, filter) {
     const origFinish = proto.process_key_event_async_finish;
     let active = true;
 
-    const wrapProcess = function (...args) {
-        const cb = args[args.length - 1];
-        if (active && typeof cb === 'function' && filter(args[0], args[1], args[2])) {
+    const wrapProcess = function (a, b, c, d, e) {
+        const argc = arguments.length;
+        const cb = arguments[argc - 1];
+        if (active && typeof cb === 'function' && filter(a, b, c)) {
             cb(this, IM_CONSUMED);
             return undefined;
         }
-        return origProcess.apply(this, args);
+        if (argc === 5)
+            return origProcess.call(this, a, b, c, d, e);
+        if (argc === 4)
+            return origProcess.call(this, a, b, c, d);
+        return origProcess.apply(this, arguments);
     };
     const wrapFinish = function (res) {
         return res === IM_CONSUMED ? true : origFinish.call(this, res);

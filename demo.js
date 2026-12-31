@@ -7,7 +7,7 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 
 import {KEY_ORDER, play, frameAt} from './demoScript.js';
-import {resolveAccentColor, resolveIsDark} from './popupUtils.js';
+import {resolveAccentColor, resolveIsDark, roundedRect} from './popupUtils.js';
 
 const HEIGHT = 114;
 const MIN_WIDTH = 380;
@@ -20,14 +20,29 @@ function smooth(x) {
     return x * x * (3 - 2 * x);
 }
 
-function roundedRect(cr, x, y, w, h, r) {
-    r = Math.max(0, Math.min(r, w / 2, h / 2));
-    cr.newSubPath();
-    cr.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
-    cr.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
-    cr.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
-    cr.arc(x + r, y + r, r, Math.PI, 1.5 * Math.PI);
-    cr.closePath();
+// Cache Pango layouts per DrawingArea (string/size/weight), so 60 fps demos and
+// slider drags reuse shaped text instead of re-creating layouts every frame.
+export function createTextRenderer(area) {
+    const cache = new Map();
+    area.connect('destroy', () => cache.clear());
+    return (string, size, weight = Pango.Weight.NORMAL) => {
+        const scale = area.get_scale_factor?.() ?? 1;
+        const serial = area.get_pango_context().get_serial?.() ?? 0;
+        const key = `${scale}|${serial}|${size}|${weight}|${string}`;
+        const hit = cache.get(key);
+        if (hit)
+            return hit;
+        const layout = area.create_pango_layout(string);
+        const font = area.get_pango_context().get_font_description().copy();
+        font.set_absolute_size(size * Pango.SCALE);
+        font.set_weight(weight);
+        layout.set_font_description(font);
+        const [, logical] = layout.get_pixel_extents();
+        const entry = {layout, width: logical.width, height: logical.height};
+        if (cache.size < 256)
+            cache.set(key, entry);
+        return entry;
+    };
 }
 
 function buildDemo(mode, captions, settings, interfaceSettings) {
@@ -51,7 +66,7 @@ function buildDemo(mode, captions, settings, interfaceSettings) {
     box.append(area);
     box.append(label);
 
-    let start = 0, now = 0, shown = null;
+    let start = 0, now = 0, shown = null, lastFrame = null;
     const setCaption = name => {
         if (name === shown)
             return;
@@ -61,24 +76,24 @@ function buildDemo(mode, captions, settings, interfaceSettings) {
     setCaption('');
 
     area.add_tick_callback((_widget, clock) => {
+        // Skip all work while the preferences window/page is not mapped.
+        if (!area.get_mapped())
+            return GLib.SOURCE_CONTINUE;
         const seconds = clock.get_frame_time() / 1e6;
         if (!start)
             start = seconds;
         now = (seconds - start) % demo.duration;
-        setCaption(frameAt(demo, now).caption);
-        area.queue_draw();
+        const frame = frameAt(demo, now);
+        setCaption(frame.caption);
+        // With animations disabled the frame only changes at script steps.
+        if (Gtk.Settings.get_default().gtk_enable_animations || frame !== lastFrame) {
+            lastFrame = frame;
+            area.queue_draw();
+        }
         return GLib.SOURCE_CONTINUE;
     });
 
-    const text = (string, size, weight = Pango.Weight.NORMAL) => {
-        const layout = area.create_pango_layout(string);
-        const font = area.get_pango_context().get_font_description().copy();
-        font.set_absolute_size(size * Pango.SCALE);
-        font.set_weight(weight);
-        layout.set_font_description(font);
-        const [, logical] = layout.get_pixel_extents();
-        return {layout, width: logical.width, height: logical.height};
-    };
+    const text = createTextRenderer(area);
     const show = (cr, t, x, y) => {
         cr.moveTo(x, y);
         PangoCairo.show_layout(cr, t.layout);

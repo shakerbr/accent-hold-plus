@@ -16,7 +16,6 @@ const PASTE_DELAY_MS = 80;
 export class AccentPicker {
     constructor(settings, interfaceSettings, getTable, gettext, getCaretRect = () => null) {
         this._settings = settings;
-        this._interfaceSettings = interfaceSettings;
         this._getTable = getTable;
         this._ = gettext || (s => s);
         this._getCaretRect = getCaretRect;
@@ -38,7 +37,21 @@ export class AccentPicker {
         this._anchorArgs = {};
         this._paste = new PasteInsert();
         this._staleRect = Main.inputMethod._cursorRect;
+        this._shiftCaseToggle = settings.get_boolean('shift-case-toggle');
+        this._useNumberKeys = settings.get_boolean('use-number-keys');
+        this._wrapNavigation = settings.get_boolean('wrap-navigation');
 
+        this._settings.connectObject(
+            'changed::shift-case-toggle', () => {
+                this._shiftCaseToggle = this._settings?.get_boolean('shift-case-toggle') ?? false;
+            },
+            'changed::use-number-keys', () => {
+                this._useNumberKeys = this._settings?.get_boolean('use-number-keys') ?? true;
+            },
+            'changed::wrap-navigation', () => {
+                this._wrapNavigation = this._settings?.get_boolean('wrap-navigation') ?? true;
+            },
+            this);
         global.display.connectObject('notify::focus-window', () => {
             this._staleRect = Main.inputMethod._cursorRect;
         }, this);
@@ -158,7 +171,7 @@ export class AccentPicker {
             }
             if (this._phase === 'await-letter')
                 return this._onAwaitLetter(event, sym);
-            if (this._isShift(sym) && this._settings.get_boolean('shift-case-toggle')) {
+            if (this._isShift(sym) && this._shiftCaseToggle) {
                 this._shiftTapPending = true;
                 return Clutter.EVENT_STOP;
             }
@@ -312,7 +325,7 @@ export class AccentPicker {
             return Clutter.EVENT_STOP;
         }
         const n = this._digitIndex(event, sym);
-        if (n >= 0 && this._settings.get_boolean('use-number-keys')) {
+        if (n >= 0 && this._useNumberKeys) {
             const size = effectivePageSize(this._pageSize, this._variants.length);
             const pageStart = Math.floor(this._index / size) * size;
             if (n < size && n < MAX_DIGIT_LABELS && pageStart + n < this._variants.length)
@@ -338,7 +351,7 @@ export class AccentPicker {
         const n = this._variants.length;
         if (n === 0)
             return;
-        if (this._settings.get_boolean('wrap-navigation'))
+        if (this._wrapNavigation)
             this._index = (this._index + d + n) % n;
         else
             this._index = Math.max(0, Math.min(n - 1, this._index + d));
@@ -414,6 +427,7 @@ export class AccentPicker {
 
     destroy() {
         global.display.disconnectObject(this);
+        this._settings?.disconnectObject(this);
         this._close();
         this._removeSource('_commitId');
         this._paste?.destroy();
@@ -421,6 +435,5 @@ export class AccentPicker {
         this._popupView?.dispose();
         this._popupView = null;
         this._settings = null;
-        this._interfaceSettings = null;
     }
 }

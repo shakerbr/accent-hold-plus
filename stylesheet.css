@@ -1,5 +1,5 @@
 /* Accent Hold Plus — Distinct Auto / Glass / Solid Dark / Solid Light surfaces.
-   Corner radius is set inline from popupStyle.js so Blur my Shell Plus shares
+   Corner radius is set inline from popupUtils.js so Blur my Shell Plus shares
    the exact same rounded mask with zero double-corner artifacts. */
 
 .ahp-popup-root {

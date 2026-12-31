@@ -1,6 +1,6 @@
 // Pure-GJS unit tests for Accent Hold Plus (run with: gjs -m tests/run.js).
 import {
-    HoldMachine, makeKey, surroundingRun, deletableCount,
+    HoldMachine, makeKey, surroundingInfo, surroundingRun, deletableCount,
     snapshotSurrounding, planReplacement, installKeyFilter,
     normalizePageSize, effectivePageSize,
 } from '../holdMachine.js';
@@ -12,6 +12,7 @@ import {
     CHARACTER_SETS,
     CHARACTER_SET_BY_ID,
     DEFAULT_ENABLED_SETS,
+    applyRecentPicks,
     compileCharacterTable,
     parsePresetFile,
     searchCharacterSets,
@@ -207,6 +208,26 @@ test('surroundingRun and deletableCount handle GNOME 45 and 46+ formats', () => 
     assertEq(deletableCount(-1, 2), 1, 'fallback deletes 1');
 });
 
+test('surrounding scans handle astral code points and bounds', () => {
+    assertEq(surroundingRun(['a😀😀', 3], '😀'), 2, 'trailing astral run');
+    assertEq(surroundingRun(['x😀a', 3], 'a'), 1, 'BMP after astral');
+    assertEq(surroundingRun(['a😀😀', 4], '😀'), -1, 'out of range');
+    assertEq(surroundingInfo(['a😀b', 1, 2], 'a'), {run: 1, hasSelection: true}, 'selection after astral');
+    assertEq(surroundingInfo(['😀😀', 2], '😀'), {run: 2, hasSelection: false}, 'full astral run');
+});
+
+test('applyRecentPicks promotes without mutating the cached base table', () => {
+    const base = compileCharacterTable(['German']);
+    const snapshot = JSON.stringify(base);
+    const out = applyRecentPicks(base, {a: ['ä', '✕', 'ä'], o: ['ö']});
+    assertEq(out.a[0], 'ä', 'promoted');
+    assert(!out.a.includes('✕'), 'unknown not injected');
+    assertEq(out.o[0], 'ö', 'promoted o');
+    assertEq(JSON.stringify(base), snapshot, 'base unchanged');
+    assert(base !== out, 'copy returned');
+    assertEq(applyRecentPicks(base, {}), base, 'identity when nothing changes');
+});
+
 const MON = [{x: 0, y: 0, width: 1920, height: 1080}, {x: 1920, y: 0, width: 1920, height: 1080}];
 test('placement helpers select monitor and clamp inside edges', () => {
     assertEq(monitorAt(MON, MON[0], 2100, 100), MON[1], 'second monitor');
@@ -378,6 +399,9 @@ test('compileCharacterTable promotes recentPicks to front without leaking disabl
     assertEq(tbl.a[0], 'ä', 'ä promoted to front');
     assert(!tbl.a.includes('✕'), 'disabled/unknown variant not injected');
     assertEq(tbl.o[0], 'ö', 'ö promoted to front');
+    // override-table-only must still honor sort-by-recent identically to Python/Rust engines.
+    const ov = compileCharacterTable([], {a: ['★', 'ä']}, {overrideOnly: true, recentPicks: {a: ['ä']}});
+    assertEq(ov.a, ['ä', '★'], 'recent promoted in override-only mode');
 });
 
 print(`\nResults: ${passed} passed, ${failed} failed`);

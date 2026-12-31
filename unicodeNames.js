@@ -5,23 +5,35 @@ const UNICODE_NAMES = {"21":"EXCLAMATION MARK","22":"QUOTATION MARK","24":"DOLLA
 
 export function codePointLabel(ch) {
     const cp = ch.codePointAt(0);
-    const hex = cp.toString(16).toUpperCase().padStart(4, '0');
-    const name = UNICODE_NAMES[cp.toString(16).toUpperCase()];
+    const key = cp.toString(16).toUpperCase();
+    const hex = key.padStart(4, '0');
+    const name = UNICODE_NAMES[key];
     return name ? `U+${hex} · ${name}` : `U+${hex}`;
 }
 
 export function describeText(text) {
     if (!text)
         return '';
+    if (text.length === 1)
+        return codePointLabel(text);
+    if (text.length === 2) {
+        const c0 = text.charCodeAt(0);
+        const c1 = text.charCodeAt(1);
+        if (c0 >= 0xd800 && c0 <= 0xdbff && c1 >= 0xdc00 && c1 <= 0xdfff)
+            return codePointLabel(text);
+    }
     const chars = Array.from(text);
-    if (chars.length === 1)
-        return codePointLabel(chars[0]);
-    return chars.map(ch => {
-        const cp = ch.codePointAt(0);
-        const hex = cp.toString(16).toUpperCase().padStart(4, '0');
-        const name = UNICODE_NAMES[cp.toString(16).toUpperCase()];
-        return name ? `U+${hex} ${name}` : `U+${hex}`;
-    }).join(' + ');
+    let out = '';
+    for (let i = 0; i < chars.length; i++) {
+        const cp = chars[i].codePointAt(0);
+        const key = cp.toString(16).toUpperCase();
+        const hex = key.padStart(4, '0');
+        const name = UNICODE_NAMES[key];
+        if (i > 0)
+            out += ' + ';
+        out += name ? `U+${hex} ${name}` : `U+${hex}`;
+    }
+    return out;
 }
 
 // Render standalone combining marks (e.g. Arabic tashkeel, Hebrew niqqud) on a dotted circle
@@ -29,5 +41,8 @@ export function describeText(text) {
 export function displayChipText(text) {
     if (!text)
         return '';
+    // General_Category=Mn starts at U+0300; skip the regex for ordinary letters/symbols.
+    if (text.charCodeAt(0) < 0x300)
+        return text;
     return /^\p{Mn}+$/u.test(text) ? `\u25CC${text}` : text;
 }

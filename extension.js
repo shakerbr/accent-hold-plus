@@ -10,7 +10,7 @@ import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/ex
 import {AccentPicker} from './accentPicker.js';
 import {PressHold} from './pressHold.js';
 import {DbusBridge, IbusRedirect} from './dbusBridge.js';
-import {compileCharacterTable, parseTable} from './characterSets.js';
+import {applyRecentPicks, compileCharacterTable, parseTable} from './characterSets.js';
 
 const SHORTCUT_KEY = 'accent-hold-plus-shortcut';
 
@@ -47,6 +47,8 @@ export default class AccentHoldPlusExtension extends Extension {
         this._settings = this.getSettings();
         this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._tableWarned = false;
+        this._baseKey = null;
+        this._baseTable = null;
         this._table = this._loadTable();
         this._bound = false;
 
@@ -140,6 +142,8 @@ export default class AccentHoldPlusExtension extends Extension {
         }
         this._interfaceSettings = null;
         this._table = null;
+        this._baseTable = null;
+        this._baseKey = null;
     }
 
     _addIndicator() {
@@ -192,20 +196,28 @@ export default class AccentHoldPlusExtension extends Extension {
     _loadTable() {
         const enabledSets = this._settings.get_strv('enabled-sets');
         const customRaw = this._settings.get_string('custom-accents');
-        const parsed = parseTable(customRaw);
-        if (parsed === null && !this._tableWarned) {
-            this._tableWarned = true;
-            console.warn('accent-hold-plus: invalid JSON in "custom-accents"; ignoring custom entries');
-        } else if (parsed !== null) {
-            this._tableWarned = false;
+        const customFirst = this._settings.get_boolean('custom-first');
+        const overrideOnly = this._settings.get_boolean('override-table-only');
+        const baseKey = `${enabledSets.join('\u0000')}\u0001${customFirst ? 1 : 0}${overrideOnly ? 1 : 0}\u0001${customRaw}`;
+        // Base catalog only changes when its inputs change; picking a variant only
+        // rewrites "recent-picks", which now reorders the cached base in place-free O(k).
+        if (baseKey !== this._baseKey || !this._baseTable) {
+            const parsed = parseTable(customRaw);
+            if (parsed === null && !this._tableWarned) {
+                this._tableWarned = true;
+                console.warn('accent-hold-plus: invalid JSON in "custom-accents"; ignoring custom entries');
+            } else if (parsed !== null) {
+                this._tableWarned = false;
+            }
+            this._baseTable = compileCharacterTable(enabledSets, parsed ?? {}, {
+                customFirst,
+                overrideOnly,
+            });
+            this._baseKey = baseKey;
         }
-        const recentPicks = this._settings.get_boolean('sort-by-recent')
-            ? (parseTable(this._settings.get_string('recent-picks')) ?? {})
-            : null;
-        return compileCharacterTable(enabledSets, parsed ?? {}, {
-            customFirst: this._settings.get_boolean('custom-first'),
-            overrideOnly: this._settings.get_boolean('override-table-only'),
-            recentPicks,
-        });
+        if (!this._settings.get_boolean('sort-by-recent'))
+            return this._baseTable;
+        const recentPicks = parseTable(this._settings.get_string('recent-picks')) ?? {};
+        return applyRecentPicks(this._baseTable, recentPicks);
     }
 }

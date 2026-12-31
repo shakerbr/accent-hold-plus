@@ -27,8 +27,7 @@ function makeBox(styleClass, vertical = false) {
     return new St.BoxLayout(props);
 }
 
-function fillChip(chip, {showNumbers = true, below = true, number = 0, text = '', fontSize = 19} = {}) {
-    const size = Math.max(14, Math.min(28, Number(fontSize) || 19));
+function fillChip(chip, {showNumbers = true, below = true, number = 0, text = '', fontSize = 19, charStyle = '', numberStyle = ''} = {}) {
     const shown = displayChipText(text);
     if (!showNumbers || number <= 0) {
         chip.add_style_class_name('ahp-chip-plain');
@@ -41,10 +40,15 @@ function fillChip(chip, {showNumbers = true, below = true, number = 0, text = ''
         return;
     }
     chip.add_style_class_name('ahp-chip-below');
+    if (!charStyle) {
+        const size = Math.max(14, Math.min(28, Number(fontSize) || 19));
+        charStyle = `font-size: ${size}px;`;
+        numberStyle = `font-size: ${Math.max(10, Math.round(size * 0.56))}px;`;
+    }
     const box = makeBox('', true);
     box.x_align = Clutter.ActorAlign.CENTER;
-    box.add_child(new St.Label({text: shown, style_class: 'ahp-chip-char', style: `font-size: ${size}px;`, x_align: Clutter.ActorAlign.CENTER}));
-    box.add_child(new St.Label({text: String(number), style_class: 'ahp-chip-number', style: `font-size: ${Math.max(10, Math.round(size * 0.56))}px;`, x_align: Clutter.ActorAlign.CENTER}));
+    box.add_child(new St.Label({text: shown, style_class: 'ahp-chip-char', style: charStyle, x_align: Clutter.ActorAlign.CENTER}));
+    box.add_child(new St.Label({text: String(number), style_class: 'ahp-chip-number', style: numberStyle, x_align: Clutter.ActorAlign.CENTER}));
     chip.set_child(box);
 }
 
@@ -61,7 +65,6 @@ export class PopupView {
         this._unicodeLabel = null;
         this._pageLabel = null;
         this._pageDots = [];
-        this._pageIndicatorStyle = 'buttons';
         this._chips = [];
         this._selectedLocalIdx = -1;
         this._idleChipStyle = '';
@@ -74,7 +77,8 @@ export class PopupView {
         this._index = 0;
         this._accentHex = '#3584e4';
         this._cornerRadius = 14;
-        this._fontSize = 19;
+        this._chipCharStyle = '';
+        this._chipNumberStyle = '';
         this._callbacks = {};
         this._cfg = {};
 
@@ -109,9 +113,11 @@ export class PopupView {
         const fontSize = this._settings.get_int('font-size');
         this._accentHex = accent.hex;
         this._cornerRadius = cornerRadius;
-        this._fontSize = fontSize;
         this._idleChipStyle = `${normalChipStyle(cornerRadius)} font-size: ${fontSize}px;`;
         this._activeChipStyle = `${selectedChipStyle(accent.hex, cornerRadius)} font-size: ${fontSize}px;`;
+        const size = Math.max(14, Math.min(28, Number(fontSize) || 19));
+        this._chipCharStyle = `font-size: ${size}px;`;
+        this._chipNumberStyle = `font-size: ${Math.max(10, Math.round(size * 0.56))}px;`;
         this._cfg = {
             themeMode,
             styleClass: resolvePopupClasses(themeMode, isDark),
@@ -126,10 +132,6 @@ export class PopupView {
         };
     }
 
-    _readTheme() {
-        return this._cfg;
-    }
-
     dispose() {
         this.destroy();
         this._settings?.disconnectObject(this);
@@ -139,7 +141,7 @@ export class PopupView {
     }
 
     _createActor(canFocus = false) {
-        const {themeMode, styleClass, style} = this._readTheme();
+        const {styleClass, style} = this._cfg;
         const props = {
             style_class: styleClass,
             style,
@@ -150,7 +152,7 @@ export class PopupView {
             props.orientation = Clutter.Orientation.VERTICAL;
         else
             props.vertical = true;
-        return {actor: new St.BoxLayout(props), themeMode};
+        return new St.BoxLayout(props);
     }
 
     _animateIn() {
@@ -178,7 +180,7 @@ export class PopupView {
 
     showHint(text, anchorArgs) {
         this.destroy();
-        const {actor} = this._createActor(true);
+        const actor = this._createActor(true);
         actor.add_child(new St.Label({style_class: 'ahp-hint', text}));
         this.actor = actor;
         Main.layoutManager.uiGroup.add_child(actor);
@@ -205,7 +207,7 @@ export class PopupView {
         this._index = index;
         this._callbacks = callbacks || {};
 
-        const {actor, themeMode} = this._createActor(canFocus);
+        const actor = this._createActor(canFocus);
         this.actor = actor;
 
         const topRow = makeBox('ahp-top-row', false);
@@ -218,7 +220,6 @@ export class PopupView {
         const pageCount = Math.ceil(this._candidates.length / this._pageSize);
         const wantCase = showCase && this._hasAltCase && Boolean(this._callbacks.onToggleCase);
         const wantPages = pageCount > 1;
-        this._pageIndicatorStyle = this._cfg.pageIndicatorStyle;
         this._pageDots = [];
         this._pageLabel = null;
 
@@ -239,7 +240,7 @@ export class PopupView {
                 controls.add_child(caseBtn);
             }
             if (wantPages) {
-                const style = this._pageIndicatorStyle;
+                const style = this._cfg.pageIndicatorStyle;
                 if (style === 'dots') {
                     const dotsBox = makeBox('ahp-page-dots', false);
                     dotsBox.y_align = Clutter.ActorAlign.CENTER;
@@ -317,7 +318,7 @@ export class PopupView {
             console.warn(
                 `accent-hold-plus: small popup detected base="${this._base}" ` +
                 `candidates=${this._candidates.length} chips=${this._chips.length} ` +
-                `size=${pw}x${ph} theme=${themeMode}`
+                `size=${pw}x${ph} theme=${this._cfg.themeMode}`
             );
         }
         this._animateIn();
@@ -334,22 +335,25 @@ export class PopupView {
         if (!this._chipsArea)
             return;
         this._chipsArea.destroy_all_children();
-        this._pageStart = page * this._pageSize;
-        const slice = this._candidates.slice(this._pageStart, this._pageStart + this._pageSize);
+        const start = page * this._pageSize;
+        this._pageStart = start;
+        const end = Math.min(start + this._pageSize, this._candidates.length);
         const showNumbers = this._cfg.showNumbers;
         const below = this._cfg.numbersBelow;
         const normalStyle = this._idleChipStyle;
+        const charStyle = this._chipCharStyle;
+        const numberStyle = this._chipNumberStyle;
 
         this._chips = [];
         this._selectedLocalIdx = -1;
         let row = null;
-        slice.forEach((text, localIdx) => {
+        for (let localIdx = 0; localIdx < end - start; localIdx++) {
             if (localIdx % MAX_CHIPS_PER_ROW === 0) {
                 row = makeBox('ahp-chips-row', false);
                 row.y_align = Clutter.ActorAlign.CENTER;
                 this._chipsArea.add_child(row);
             }
-            const globalIdx = this._pageStart + localIdx;
+            const globalIdx = start + localIdx;
             const digitNum = localIdx < MAX_DIGIT_LABELS ? localIdx + 1 : 0;
             const chip = new St.Button({
                 style_class: 'ahp-chip',
@@ -357,11 +361,14 @@ export class PopupView {
                 can_focus: false,
                 track_hover: true,
             });
-            fillChip(chip, {showNumbers, below, number: digitNum, text, fontSize: this._fontSize});
+            fillChip(chip, {
+                showNumbers, below, number: digitNum, text: this._candidates[globalIdx],
+                charStyle, numberStyle,
+            });
             chip.connect('clicked', () => this._callbacks.onPick?.(globalIdx));
             row.add_child(chip);
             this._chips.push(chip);
-        });
+        }
 
         if (this._pageLabel) {
             const pages = Math.max(1, Math.ceil(this._candidates.length / this._pageSize));
@@ -387,7 +394,7 @@ export class PopupView {
         if (targetPage !== currentPage) {
             this._renderPage(targetPage);
             if (anchorArgs)
-                this.place(anchorArgs);
+                this.place(typeof anchorArgs === 'function' ? anchorArgs() : anchorArgs);
         }
         this._applySelection();
     }
@@ -410,9 +417,9 @@ export class PopupView {
         }
         if (this._unicodeLabel) {
             const chosen = this._index >= 0 ? this._candidates[this._index] : null;
-            this._unicodeLabel.text = chosen
-                ? describeText(chosen)
-                : this._('Arrows, Space, or 1–9');
+            const label = chosen ? describeText(chosen) : this._('Arrows, Space, or 1–9');
+            if (this._unicodeLabel.text !== label)
+                this._unicodeLabel.text = label;
         }
     }
 
@@ -452,7 +459,6 @@ export class PopupView {
         this._unicodeLabel = null;
         this._pageLabel = null;
         this._pageDots = [];
-        this._pageIndicatorStyle = 'buttons';
         this._chips = [];
         this._selectedLocalIdx = -1;
         this._candidates = [];

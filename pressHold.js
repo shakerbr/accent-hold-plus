@@ -3,12 +3,49 @@ import GLib from 'gi://GLib';
 import IBus from 'gi://IBus';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as KeyboardStatus from 'resource:///org/gnome/shell/ui/status/keyboard.js';
-import {HoldMachine, IDLE, SHORTCUT_MASK, describeKey, snapshotSurrounding, planReplacement, installKeyFilter} from './holdMachine.js';
+import {
+    HoldMachine, IDLE, SHORTCUT_MASK, MAX_DIGIT_LABELS,
+    MODIFIER_KEYS, NAV_KEYS,
+    describeKey, snapshotSurrounding, planReplacement, installKeyFilter,
+} from './holdMachine.js';
 import {recordRecentPick} from './characterSets.js';
 import {PopupView} from './popupView.js';
 
 const BACKSPACE_EVCODE = 14;
 const RELEASE_MASK = 1 << 30;
+
+// Relevant keysym => canonical name map built once (avoids IBus.keyval_name on every keystroke).
+// Only names whose keyval round-trips to the same canonical name are included so behaviour
+// matches IBus.keyval_name() exactly (e.g. KP_Page_Down canonicalises to KP_Next).
+const KEY_NAMES = new Map();
+if (typeof IBus.keyval_from_name === 'function' && typeof IBus.keyval_name === 'function') {
+    const names = [...NAV_KEYS, ...MODIFIER_KEYS];
+    for (let d = 1; d <= MAX_DIGIT_LABELS; d++)
+        names.push(`KP_${d}`);
+    for (const name of names) {
+        const kv = IBus.keyval_from_name(name);
+        if (kv && IBus.keyval_name(kv) === name)
+            KEY_NAMES.set(kv, name);
+    }
+}
+
+// Fast keysym -> Unicode/code-point conversion for printable ASCII, Latin-1 and
+// XKB Unicode keysyms (verified identical to IBus.keyval_to_unicode); other
+// keys are memoised in a small bounded cache.
+const KEYVAL_UNICODE_CACHE = new Map();
+function keyvalUnicode(keyval) {
+    if ((keyval >= 0x20 && keyval <= 0x7e) || (keyval >= 0xa0 && keyval <= 0xff))
+        return keyval;
+    if (keyval >= 0x01000000 && keyval <= 0x0110ffff)
+        return keyval - 0x01000000;
+    let u = KEYVAL_UNICODE_CACHE.get(keyval);
+    if (u === undefined) {
+        u = IBus.keyval_to_unicode(keyval);
+        if (KEYVAL_UNICODE_CACHE.size < 512)
+            KEYVAL_UNICODE_CACHE.set(keyval, u);
+    }
+    return u;
+}
 
 export function isLayoutAllowed(layoutMode, customLayouts, source) {
     if (layoutMode === 'disabled')
@@ -51,12 +88,17 @@ export function isWindowExcluded(window, excludedApps) {
 export class PressHold {
     constructor(settings, interfaceSettings, getTable, gettext, isIbusRedirectActive = () => false) {
         this._settings = settings;
-        this._interfaceSettings = interfaceSettings;
         this._getTable = getTable;
         this._ = gettext || (s => s);
-        this._getTable = getTable;
         this._isIbusRedirectActive = isIbusRedirectActive;
         this._focusExcluded = false;
+        this._currentSource = null;
+        this._layoutAllowed = false;
+        this._layoutMode = 'enabled';
+        this._layouts = [];
+        this._excludedApps = [];
+        this._mappedTable = null;
+        this._mappedCodePoints = new Set();
         this._machine = new HoldMachine(getTable, {
             activationMode: () => this._activationMode,
             pickMode: () => this._pickMode,
@@ -95,12 +137,19 @@ export class PressHold {
             'changed::hold-ms', () => this._readSettings(),
             'changed::popup-timeout-ms', () => this._readSettings(),
             this);
+
+        this._sourceManager = KeyboardStatus.getInputSourceManager();
+        this._sourceManager.connectObject(
+            'current-source-changed', () => this._refreshSource(),
+            'sources-changed', () => this._refreshSource(),
+            this);
         this._readSettings();
 
         this._staleRect = Main.inputMethod._cursorRect;
         global.display.connectObject('notify::focus-window', () => {
             this._staleRect = Main.inputMethod._cursorRect;
             this._focusExcluded = isWindowExcluded(global.display.focus_window, this._excludedApps);
+            this._refreshSource();
             this._cancel();
         }, this);
     }
@@ -108,6 +157,8 @@ export class PressHold {
     destroy() {
         this._settings?.disconnectObject(this);
         this._uninstall();
+        this._sourceManager?.disconnectObject(this);
+        this._sourceManager = null;
         global.display.disconnectObject(this);
         this._cancel();
         this._popupView?.dispose();
@@ -115,7 +166,17 @@ export class PressHold {
         this._removeSource('_commitId');
         this._popupView = null;
         this._settings = null;
-        this._interfaceSettings = null;
+        this._currentSource = null;
+        this._mappedTable = null;
+        this._mappedCodePoints = null;
+        this._layouts = null;
+        this._excludedApps = null;
+    }
+
+    _refreshSource() {
+        const source = this._sourceManager?.currentSource ?? null;
+        this._currentSource = source;
+        this._layoutAllowed = isLayoutAllowed(this._layoutMode, this._layouts, source);
     }
 
     _readSettings() {
@@ -123,6 +184,7 @@ export class PressHold {
         this._layouts = this._settings.get_strv('layouts');
         this._excludedApps = this._settings.get_strv('excluded-apps');
         this._focusExcluded = isWindowExcluded(global.display.focus_window, this._excludedApps);
+        this._refreshSource();
         this._activationMode = this._settings.get_string('activation-mode');
         this._pickMode = this._settings.get_string('pick-mode');
         this._spaceWhenOpen = this._settings.get_string('space-when-open');
@@ -163,22 +225,34 @@ export class PressHold {
             if (!this._settings || !this._active())
                 return false;
             const machine = this._machine;
-            const release = (state & RELEASE_MASK) !== 0;
-            if (release && machine.state === IDLE && machine._swallowed.size === 0)
-                return false;
-            const unicode = IBus.keyval_to_unicode(keyval);
+            let unicode;
             if (machine.state === IDLE && machine._swallowed.size === 0) {
-                if ((state & SHORTCUT_MASK) !== 0)
+                if ((state & RELEASE_MASK) !== 0 || (state & SHORTCUT_MASK) !== 0)
                     return false;
-                const ch = typeof unicode === 'number'
-                    ? (unicode > 0 ? String.fromCodePoint(unicode) : '')
-                    : (unicode || '');
-                if (!ch || !this._getTable()[ch])
+                unicode = keyvalUnicode(keyval);
+                const cp = typeof unicode === 'number' ? unicode : (unicode ? unicode.codePointAt(0) : 0);
+                if (!cp)
                     return false;
+                const table = this._getTable();
+                if (this._mappedTable !== table) {
+                    this._mappedTable = table;
+                    const cps = this._mappedCodePoints;
+                    cps.clear();
+                    for (const k in table) {
+                        const kcp = k.codePointAt(0);
+                        if (kcp !== undefined && k.length === (kcp > 0xffff ? 2 : 1))
+                            cps.add(kcp);
+                    }
+                }
+                if (!this._mappedCodePoints.has(cp))
+                    return false;
+            } else {
+                unicode = keyvalUnicode(keyval);
             }
+            const name = KEY_NAMES.get(keyval) ??
+                (unicode ? '' : (IBus.keyval_name(keyval) || ''));
             const nowMs = Math.floor(GLib.get_monotonic_time() / 1000);
-            const result = machine.key(describeKey(keyval, keycode, state,
-                IBus.keyval_name(keyval) || '', unicode), nowMs);
+            const result = machine.key(describeKey(keyval, keycode, state, name, unicode), nowMs);
             if (result.actions.length > 0)
                 this._run(result.actions);
             return result.consumed;
@@ -190,13 +264,11 @@ export class PressHold {
     }
 
     _active() {
-        const source = KeyboardStatus.getInputSourceManager().currentSource;
-        // Skip immediately when the universal IBus engine is already serving this layout.
-        if (this._isIbusRedirectActive(source))
+        // Layout/focus state is cached and refreshed on source/focus/settings changes;
+        // the IBus redirect check stays live because engine switches complete asynchronously.
+        if (!this._layoutAllowed || this._focusExcluded)
             return false;
-        if (this._focusExcluded)
-            return false;
-        return isLayoutAllowed(this._layoutMode, this._layouts, source);
+        return !this._isIbusRedirectActive(this._currentSource);
     }
 
     _anchorArgs() {
@@ -232,7 +304,7 @@ export class PressHold {
             } else if (kind === 'show') {
                 this._show(args[0]);
             } else if (kind === 'move') {
-                this._popupView?.updateSelection(args[0], this._anchorArgs());
+                this._popupView?.updateSelection(args[0], () => this._anchorArgs());
             } else if (kind === 'hide') {
                 this._hide();
             } else if (kind === 'replace') {

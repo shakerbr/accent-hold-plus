@@ -2,6 +2,8 @@
 # Zero-sudo installer for the Accent Hold Plus universal IBus engine.
 # Enables hold/PowerToys activation in ALL IBus apps (Files, Extension Manager,
 # Carrot Notes / XWayland, Qt 5, Firefox, terminals, etc.) with ZERO input-group access.
+# Prefers the native Rust engine (runtime .so FFI, offline-first cargo build) and
+# falls back cleanly to the zero-build Python engine when cargo is unavailable.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,15 +20,36 @@ if [[ $EUID -eq 0 ]]; then
   exit 1
 fi
 
-python3 -c 'import gi; gi.require_version("IBus", "1.0")' 2>/dev/null \
-  || { echo "Missing bindings: sudo apt install python3-gi gir1.2-ibus-1.0" >&2; exit 1; }
-
 mkdir -p "$DEST" "$STATE_DIR" "$COMPONENT_DIR" "$(dirname "$DROPIN")"
+
+# Always install the zero-build Python fallback alongside the selected engine.
 install -m 0755 "$HERE/engine.py" "$DEST/engine.py"
 install -m 0644 "$HERE/holdcore.py" "$DEST/holdcore.py"
 
-python3 "$DEST/engine.py" --component > "$COMPONENT"
-echo "Wrote IBus component: $COMPONENT"
+ENGINE_KIND="python"
+if command -v cargo >/dev/null 2>&1; then
+  echo "Building native Rust IBus engine (release)…"
+  if (cd "$REPO/ibus/rust-engine" && (cargo build --release --offline 2>/dev/null || cargo build --release)); then
+    install -m 0755 "$REPO/ibus/rust-engine/target/release/accent-hold-plus-ibus" "$DEST/accent-hold-plus-ibus"
+    ENGINE_KIND="rust"
+  else
+    echo "WARNING: Rust engine build failed; falling back to engine.py" >&2
+  fi
+else
+  echo "cargo not found; installing Python fallback engine.py"
+fi
+
+if [[ "$ENGINE_KIND" == "rust" ]]; then
+  "$DEST/accent-hold-plus-ibus" --component > "$COMPONENT.tmp"
+  mv "$COMPONENT.tmp" "$COMPONENT"
+  echo "Wrote IBus component (Rust engine): $COMPONENT"
+else
+  python3 -c 'import gi; gi.require_version("IBus", "1.0")' 2>/dev/null \
+    || { echo "Missing bindings: sudo apt install python3-gi gir1.2-ibus-1.0" >&2; exit 1; }
+  python3 "$DEST/engine.py" --component > "$COMPONENT.tmp"
+  mv "$COMPONENT.tmp" "$COMPONENT"
+  echo "Wrote IBus component (Python fallback): $COMPONENT"
+fi
 
 SYSTEM_DIR="/usr/share/ibus/component"
 printf '[Service]\nEnvironment=IBUS_COMPONENT_PATH=%s:%s\n' "$COMPONENT_DIR" "$SYSTEM_DIR" > "$DROPIN"
@@ -59,4 +82,4 @@ else
   echo "WARNING: IBus does not list accent-hold-plus yet; log out and back in once." >&2
 fi
 
-echo "Done! Single universal IBus engine installed (works with any keyboard layout, no sudo, no input group, no uinput)."
+echo "Done! Accent Hold Plus universal IBus engine installed ($ENGINE_KIND, zero sudo, no input group, no uinput)."

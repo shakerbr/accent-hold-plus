@@ -3,8 +3,11 @@
 from holdcore import (
     HoldMachine,
     KeyEvent,
+    apply_recent_picks,
+    compile_table,
     deletable_count,
     effective_page_size,
+    parse_custom_table,
     plan_replacement,
     surrounding_info,
     surrounding_run,
@@ -174,6 +177,29 @@ def test_rollover_guard_window():
     assert c and m.state == "open"
 
 
+def test_table_compile_and_recent():
+    catalog = {
+        "A": {"a": ["ä", "à"], "e": ["é"]},
+        "B": {"a": ["★", "ä"], "o": ["ö"]},
+    }
+    custom = parse_custom_table('{"a": ["ä", "☆"], "bad": ["x", ""], "": ["x"]}')
+    assert custom == {"a": ["ä", "☆"]}
+    assert parse_custom_table("not json") == {}
+    t = compile_table(catalog, ["A", "B", "A", "missing"], custom, custom_first=True)
+    assert t["a"] == ["ä", "☆", "à", "★"]
+    assert t["e"] == ["é"] and t["o"] == ["ö"]
+    recent = {"a": ["★", "✕", "★"], "o": ["ö"]}
+    base = compile_table(catalog, ["A", "B"], custom)
+    out = apply_recent_picks(base, recent)
+    assert out["a"] == ["★", "ä", "☆", "à"]
+    assert base["a"] == ["ä", "☆", "à", "★"]  # input not mutated
+    # override-only still honors MRU sorting, matching JS and Rust engines.
+    ov = compile_table(catalog, ["A"], custom, override_only=True, recent_picks={"a": ["☆"]})
+    assert ov == {"a": ["☆", "ä"]}
+    base_a = compile_table(catalog, ["A"], custom)
+    assert compile_table(catalog, ["A"], custom, recent_picks={"a": ["✕"]}) == base_a
+
+
 def main():
     tests = [
         test_quick_tap,
@@ -185,6 +211,7 @@ def main():
         test_arabic_hold_no_alt_case,
         test_plan_replacement,
         test_rollover_guard_window,
+        test_table_compile_and_recent,
     ]
     for fn in tests:
         fn()

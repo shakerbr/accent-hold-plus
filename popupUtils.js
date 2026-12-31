@@ -54,19 +54,21 @@ export function computePopupPosition(position, {rect = null, frame = null, point
     }
 
     if (area && position !== 'below-cursor') {
+        let x, y;
         const cx = area.x + (area.width - width) / 2;
         const cy = area.y + (area.height - height) / 2;
-        const left = area.x + EDGE_MARGIN;
-        const right = area.x + area.width - width - EDGE_MARGIN;
-        const top = area.y + EDGE_MARGIN;
-        const bottom = area.y + area.height - height - EDGE_MARGIN;
-        const anchors = {
-            center: [cx, cy], top: [cx, top], bottom: [cx, bottom],
-            'top-left': [left, top], 'top-right': [right, top],
-            'bottom-left': [left, bottom], 'bottom-right': [right, bottom],
-        };
-        if (anchors[position])
-            return clampToMonitor(anchors[position][0], anchors[position][1], width, height, area);
+        switch (position) {
+        case 'center': x = cx; y = cy; break;
+        case 'top': x = cx; y = area.y + EDGE_MARGIN; break;
+        case 'bottom': x = cx; y = area.y + area.height - height - EDGE_MARGIN; break;
+        case 'top-left': x = area.x + EDGE_MARGIN; y = area.y + EDGE_MARGIN; break;
+        case 'top-right': x = area.x + area.width - width - EDGE_MARGIN; y = area.y + EDGE_MARGIN; break;
+        case 'bottom-left': x = area.x + EDGE_MARGIN; y = area.y + area.height - height - EDGE_MARGIN; break;
+        case 'bottom-right': x = area.x + area.width - width - EDGE_MARGIN; y = area.y + area.height - height - EDGE_MARGIN; break;
+        default: break;
+        }
+        if (x !== undefined)
+            return clampToMonitor(x, y, width, height, area);
     }
 
     const [x, y] = anchorPoint(rect, frame, pointer);
@@ -114,3 +116,14 @@ export function popupInlineStyle(cornerRadius) {
 const innerRadius = r => Math.max(4, Math.min(18, Math.round((Number(r) || 14) * 0.6)));
 export const selectedChipStyle = (accentHex, r) => `background-color: ${accentHex}; border-radius: ${innerRadius(r)}px;`;
 export const normalChipStyle = r => `border-radius: ${innerRadius(r)}px;`;
+
+// Shared Cairo rounded-rectangle path (preferences demos and preview).
+export function roundedRect(cr, x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    cr.newSubPath();
+    cr.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
+    cr.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
+    cr.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
+    cr.arc(x + r, y + r, r, Math.PI, 1.5 * Math.PI);
+    cr.closePath();
+}

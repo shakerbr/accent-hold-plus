@@ -3,3 +3,4 @@ schemas/gschemas.compiled
 __pycache__/
 *.swp
 .DS_Store
+ibus/rust-engine/target/
