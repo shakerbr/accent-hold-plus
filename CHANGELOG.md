@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased — Performance & Efficiency Pass
+## 1.0.0 — 2026-12-31
+First stable release of **Accent Hold Plus**.
+
+### Performance & Native Rust Engine
 - **Native Rust IBus engine (`ibus/rust-engine/`, default when `cargo` is available):** lean stripped `accent-hold-plus-ibus` binary (~469 KiB, ~9.7 MiB RSS vs ~43 MiB Python) linking directly to versioned `libibus-1.0.so.5`, `libgio-2.0.so.0`, `libgobject-2.0.so.0`, and `libglib-2.0.so.0` via `build.rs` (zero `-dev` packages, zero sudo). 100% parity with `engine.py` + `holdcore.py`: all 5 activation modes, rollover guard, 3 pick modes, Shift-tap case, number keys, wrapping, arbitrary `page-size`, MRU/recent-picks, all 60 sets + custom JSON, D-Bus bridge (`ShowPopup`/`MoveSelection`/`HidePopup`/`SendBackspace` + `Picked`/`PageStepped`/`CaseToggled`/`ContextChanged`), async `GetContextState` on focus-in, `IBus.LookupTable` fallback, `delete_surrounding_text` self-verifying 35 ms fallback → `SendBackspace`, `sentinel_delete`, `_sync_x11_bus_file`, `ibus-x11` auto-recovery, and opt-in `debug.log` tracing. Installer `ibus/install-ibus.sh` tries offline cargo first with automatic online fallback (and falls back to `engine.py` if `cargo` is unavailable); `uninstall-ibus.sh` cleans both engines, cache, component, and tagged X11 bus bridge files.
 - **Python fallback Phase A (`ibus/engine.py`, `ibus/holdcore.py`):** `self._trigger_keyvals` precomputed frozenset from mapped table keys (ord + XKB Unicode + `IBus.keyval_from_name` + all legacy keysyms `0x100–0xffff`, verified via `_keyval_char`) so idle non-trigger keys exit with one set lookup (~4.3× faster idle events); catalog loading filters to only enabled sets (no retained disabled-set tables); lazy XML `escape` import; table compile/apply helpers live in pure `holdcore.py` for cross-language differential tests.
 - **MRU parity:** `override-table-only` now applies `sort-by-recent`/`recent-picks` identically in JS extension, Python fallback and Rust engine.
@@ -13,9 +16,6 @@
 - **Preferences smoothness (`demo.js`, `prefs.js`):** shared Cairo `roundedRect`, cached Pango layouts/text measurement (≈200× faster), tick/draw paused while unmapped and when animations are disabled.
 - **D-Bus cursor dedupe (`dbusBridge.js`):** numeric tuple comparison instead of per-update template-string allocations.
 - **Unicode footer (`unicodeNames.js`):** single hex conversion per code point, single-code-point fast path, ASCII fast path for combining-mark check; `displayChipText` unchanged visually.
-
-## 1.0.0 — 2026-12-21
-First stable release of **Accent Hold Plus**.
 
 ### Added & Refined
 - **Zero-modification system keyboard layouts (`dbusBridge.js`):** transparently routes any allowed GNOME `xkb:*` layout to a single layout-agnostic IBus engine (`accent-hold-plus:universal`, `<layout>default</layout>`) while leaving `org.gnome.desktop.input-sources sources` 100% native (`English (US)` / `en`, `Arabic` / `ar`, or any layout added later — zero hardcoded languages, zero reinstall needed, non-XKB IMEs untouched).

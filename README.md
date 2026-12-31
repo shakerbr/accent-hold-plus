@@ -4,7 +4,7 @@
 
 # Accent Hold Plus
 
-**Zero-daemon Wayland accent & symbol picker for GNOME Shell 45–51.**  
+**Zero-lag Wayland accent & symbol picker for GNOME Shell 45–51** — with optional native Rust IBus engine for universal app support (`~9.7 MiB` RSS).  
 Combines [Accent Hold](https://github.com/d101c/accent-hold)'s zero-lag press-and-hold engine with a **60-set** character catalog (native Arabic, Kurdish/Sorani, Persian, Tashkeel, Cyrillic, Greek Polytonic, UI/box-drawing symbols, plus [PowerToys](https://github.com/microsoft/PowerToys) / [QuickAccent](https://github.com/victormasson/QuickAccent) sets), full pagination, Unicode descriptions, per-app exclusions, and native Light / Dark / [Blur my Shell Plus](https://github.com/shakerbr/blur-my-shell-plus) styling.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/shakerbr/accent-hold-plus/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/shakerbr/accent-hold-plus/actions/workflows/ci.yml)
@@ -53,7 +53,7 @@ Combines [Accent Hold](https://github.com/d101c/accent-hold)'s zero-lag press-an
 > **Requirements:** GNOME Shell 45–51 (tested on GNOME Shell 51 / Wayland), `glib-compile-schemas` (`libglib2.0-bin`), `gjs`, `node`, and a Rust toolchain (`cargo`) for the native IBus engine (runtime only links `libibus-1.0.so.5` + GLib/GIO `.so.0` — no `-dev` packages required). The zero-build Python engine (`python3-gi` + `gir1.2-ibus-1.0`) remains available as an automatic fallback when `cargo` is unavailable.
 
 ```bash
-# Validate syntax + schema + run pure-GJS unit tests
+# Validate syntax + schema + run GJS, Python, and Rust unit/differential tests
 make check test
 
 # Build & install locally (automatically disables upstream accent-hold if present)
@@ -80,7 +80,7 @@ python3 scripts/extend-catalog.py
 
 - Upstreams are pinned in [upstream.json](upstream.json) (`d101c/accent-hold` v2.10, `victormasson/QuickAccent` v1.5.0, Microsoft PowerToys).
 - `dbusBridge.js` exports `io.github.shakerbr.AccentHoldPlus` (for native `PopupView` rendering + compositor-level `SendBackspace`) and transparently routes **any** allowed GNOME `xkb:*` layout (`us`, `ara`, `de`, `fr`, anything you add later) to the single layout-agnostic `accent-hold-plus:universal` engine (`<layout>default</layout>`), leaving `org.gnome.desktop.input-sources sources` 100% native. Non-XKB IMEs pass through untouched.
-- Install universal IBus support (zero `sudo`, zero `input` group, leaves system layouts untouched): `./ibus/install-ibus.sh` (undo anytime with `./ibus/uninstall-ibus.sh`). The installer builds and installs the lean stripped **Rust engine** (`ibus/rust-engine/`, ~10 MB RSS vs ~44 MB Python, offline-first with automatic fallback to online cargo build) and generates the component XML pointing at `accent-hold-plus-ibus`; if `cargo` is unavailable or fails it cleanly falls back to `ibus/engine.py`.
+- Install universal IBus support (zero `sudo`, zero `input` group, leaves system layouts untouched): `./ibus/install-ibus.sh` (undo anytime with `./ibus/uninstall-ibus.sh`). The installer builds and installs the lean stripped **Rust engine** (`ibus/rust-engine/`, ~9.7 MiB RSS vs ~43 MiB Python, offline-first with automatic fallback to online cargo build) and generates the component XML pointing at `accent-hold-plus-ibus`; if `cargo` is unavailable or fails it cleanly falls back to `ibus/engine.py`.
 - Uninstall extension cleanly with `gnome-extensions uninstall accent-hold-plus@shakerbr`.
 
 ---
